@@ -3,6 +3,7 @@ import httpx
 from typing import Optional, Dict, Any
 from app.config import settings
 from app.ai.asr.safety import ASRSafetyEvaluator, ASRSafetyResult
+from app.core.http_client import get_async_http_client
 
 class SarvamASRClient:
     """
@@ -86,11 +87,11 @@ class SarvamASRClient:
             "model": "mayura:v1"
         }
 
-        async with httpx.AsyncClient(timeout=30.0, verify=True) as client:
-            res = await client.post(self.translate_url, headers=headers, json=payload)
-            if res.status_code == 200:
-                return res.json().get("translated_text", text)
-            return text
+        client = await get_async_http_client()
+        res = await client.post(self.translate_url, headers=headers, json=payload)
+        if res.status_code == 200:
+            return res.json().get("translated_text", text)
+        return text
 
     async def transcribe_async(
         self,
@@ -122,37 +123,37 @@ class SarvamASRClient:
             "with_diarization": "false"
         }
 
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            response = await client.post(self.stt_url, headers=headers, files=files, data=data)
-            if response.status_code != 200:
-                raise RuntimeError(f"Sarvam API Error ({response.status_code}): {response.text}")
-            
-            result = response.json()
-            raw_transcript = result.get("transcript", "").strip()
-            detected_lang = result.get("language_code", lang_code)
-            language_prob = result.get("language_probability")
-            request_id = result.get("request_id")
+        client = await get_async_http_client()
+        response = await client.post(self.stt_url, headers=headers, files=files, data=data)
+        if response.status_code != 200:
+            raise RuntimeError(f"Sarvam API Error ({response.status_code}): {response.text}")
 
-            # Run clinical safety evaluation against confidence threshold
-            safety_result = ASRSafetyEvaluator.evaluate(
-                audio_bytes=audio_bytes,
-                transcript=raw_transcript,
-                model_probability=language_prob,
-                language_code=detected_lang,
-                threshold=confidence_threshold
-            )
+        result = response.json()
+        raw_transcript = result.get("transcript", "").strip()
+        detected_lang = result.get("language_code", lang_code)
+        language_prob = result.get("language_probability")
+        request_id = result.get("request_id")
 
-            english_transcript = raw_transcript
-            # Only perform translation if speech passed safety/intelligibility check
-            if safety_result.passed and translate_english and raw_transcript:
-                src_lang = detected_lang if detected_lang != "unknown" else "hi-IN"
-                english_transcript = await self.translate_to_english_async(raw_transcript, src_lang)
+        # Run clinical safety evaluation against confidence threshold
+        safety_result = ASRSafetyEvaluator.evaluate(
+            audio_bytes=audio_bytes,
+            transcript=raw_transcript,
+            model_probability=language_prob,
+            language_code=detected_lang,
+            threshold=confidence_threshold
+        )
 
-            return {
-                "transcript": raw_transcript,
-                "english_transcript": english_transcript,
-                "language_code": detected_lang,
-                "language_probability": language_prob,
-                "request_id": request_id,
-                "safety": safety_result
-            }
+        english_transcript = raw_transcript
+        # Only perform translation if speech passed safety/intelligibility check
+        if safety_result.passed and translate_english and raw_transcript:
+            src_lang = detected_lang if detected_lang != "unknown" else "hi-IN"
+            english_transcript = await self.translate_to_english_async(raw_transcript, src_lang)
+
+        return {
+            "transcript": raw_transcript,
+            "english_transcript": english_transcript,
+            "language_code": detected_lang,
+            "language_probability": language_prob,
+            "request_id": request_id,
+            "safety": safety_result
+        }

@@ -20,9 +20,10 @@ from app.ai.dialogue.models import (
     RedFlagAlert,
     PatientContext
 )
+from app.core.http_client import get_async_http_client
+from app.config import settings
 
 try:
-    from app.config import settings
     _DEFAULT_GROQ = settings.GROQ_API_KEY
     _DEFAULT_OPENAI = getattr(settings, "OPENAI_API_KEY", "")
     _DEFAULT_GEMINI = getattr(settings, "GEMINI_API_KEY", "")
@@ -42,8 +43,15 @@ def get_openai_api_key() -> str:
 def get_gemini_api_key() -> str:
     return os.getenv("GEMINI_API_KEY") or _DEFAULT_GEMINI
 
-# Preferred Groq models in order of priority
-GROQ_MODELS = ["llama-3.1-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"]
+# Preferred Groq models in order of priority. The short structured dialogue
+# output does not need a 70B model; the 8B model has materially lower latency.
+_configured_groq_model = getattr(settings, "GROQ_DIALOGUE_MODEL", "llama-3.1-8b-instant")
+GROQ_MODELS = list(dict.fromkeys([
+    _configured_groq_model,
+    "llama-3.1-8b-instant",
+    "llama-3.1-70b-versatile",
+    "mixtral-8x7b-32768",
+]))
 
 def _clean_json_text(raw_text: str) -> str:
     """Strip think tags and markdown code fence if LLM wraps output in ```json ... ```"""
@@ -100,25 +108,30 @@ async def call_groq_llm(system_prompt: str, user_prompt: str) -> Optional[Dict[s
                 {"role": "user", "content": user_prompt}
             ],
             "temperature": 0.35,
-            "max_tokens": 800,
+            "max_tokens": getattr(settings, "DIALOGUE_MAX_TOKENS", 512),
             "response_format": {"type": "json_object"}
         }
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                res = await client.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers=headers,
-                    json=payload
-                )
-                if res.status_code == 200:
-                    data = res.json()
-                    content = data["choices"][0]["message"]["content"]
-                    parsed = parse_llm_json_response(content)
-                    if parsed:
-                        logger.info(f"Groq {model_name} generated valid dialogue turn ({len(content)} chars)")
-                        return parsed
-                else:
-                    logger.warning(f"Groq {model_name} failed with status {res.status_code}: {res.text}")
+            client = await get_async_http_client()
+            res = await client.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers=headers,
+                json=payload
+            )
+            if res.status_code == 200:
+                data = res.json()
+                content = data["choices"][0]["message"]["content"]
+                parsed = parse_llm_json_response(content)
+                if parsed:
+                    logger.info(f"Groq {model_name} generated valid dialogue turn ({len(content)} chars)")
+                    return parsed
+            else:
+                logger.warning(f"Groq {model_name} failed with status {res.status_code}: {res.text}")
+                # Authentication, malformed request, and retired model errors
+                # will not be fixed by trying three more models with the same
+                # key. Stop immediately and use the configured fallback path.
+                if res.status_code in {400, 401, 403}:
+                    return None
         except Exception as e:
             logger.warning(f"Groq API error with {model_name}: {e}")
 
@@ -147,21 +160,21 @@ async def call_gemini_llm(system_prompt: str, user_prompt: str) -> Optional[Dict
     }
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            res = await client.post(url, json=payload)
-            if res.status_code == 200:
-                data = res.json()
-                candidates = data.get("candidates", [])
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    if parts:
-                        text = parts[0].get("text", "")
-                        parsed = parse_llm_json_response(text)
-                        if parsed:
-                            logger.info("Gemini 1.5 Flash fallback successfully generated dialogue turn")
-                            return parsed
-            else:
-                logger.warning(f"Gemini API returned {res.status_code}: {res.text}")
+        client = await get_async_http_client()
+        res = await client.post(url, json=payload)
+        if res.status_code == 200:
+            data = res.json()
+            candidates = data.get("candidates", [])
+            if candidates:
+                parts = candidates[0].get("content", {}).get("parts", [])
+                if parts:
+                    text = parts[0].get("text", "")
+                    parsed = parse_llm_json_response(text)
+                    if parsed:
+                        logger.info("Gemini 1.5 Flash fallback successfully generated dialogue turn")
+                        return parsed
+        else:
+            logger.warning(f"Gemini API returned {res.status_code}: {res.text}")
     except Exception as e:
         logger.warning(f"Gemini API error: {e}")
 
@@ -174,25 +187,25 @@ async def call_openai_llm(system_prompt: str, user_prompt: str) -> Optional[Dict
         return None
 
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
-            res = await client.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": "gpt-4o-mini",
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt}
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "temperature": 0.2,
-                    "max_tokens": 2048
-                }
-            )
-            if res.status_code == 200:
-                data = res.json()
-                content = data["choices"][0]["message"]["content"]
-                return parse_llm_json_response(content)
+        client = await get_async_http_client()
+        res = await client.post(
+            "https://api.openai.com/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": "gpt-4o-mini",
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.2,
+                "max_tokens": 2048
+            }
+        )
+        if res.status_code == 200:
+            data = res.json()
+            content = data["choices"][0]["message"]["content"]
+            return parse_llm_json_response(content)
     except Exception as e:
         logger.warning(f"OpenAI API error: {e}")
 

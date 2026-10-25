@@ -4,6 +4,7 @@ import logging
 import httpx
 from typing import Optional, Dict, Any, List
 from app.config import settings
+from app.core.http_client import get_async_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -88,13 +89,13 @@ class SarvamTTSClient:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=30.0, verify=True) as client:
-                res = await client.post(self.translate_url, headers=headers, json=payload)
-                if res.status_code == 200:
-                    data = res.json()
-                    return data.get("translated_text", text)
-                logger.error(f"Sarvam Translation error ({res.status_code}): {res.text}")
-                return text
+            client = await get_async_http_client()
+            res = await client.post(self.translate_url, headers=headers, json=payload)
+            if res.status_code == 200:
+                data = res.json()
+                return data.get("translated_text", text)
+            logger.error(f"Sarvam Translation error ({res.status_code}): {res.text}")
+            return text
         except Exception as e:
             logger.error(f"Sarvam translation exception: {e}")
             return text
@@ -137,15 +138,15 @@ class SarvamTTSClient:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=30.0, verify=True) as client:
-                res = await client.post(self.translate_url, headers=headers, json=payload)
-                if res.status_code == 200:
-                    translated_blob = res.json().get("translated_text", "")
-                    parts = [p.strip() for p in translated_blob.split("###") if p.strip()]
-                    if len(parts) == len(texts):
-                        return parts
-                    elif len(parts) > 0:
-                        return [parts[i] if i < len(parts) else texts[i] for i in range(len(texts))]
+            client = await get_async_http_client()
+            res = await client.post(self.translate_url, headers=headers, json=payload)
+            if res.status_code == 200:
+                translated_blob = res.json().get("translated_text", "")
+                parts = [p.strip() for p in translated_blob.split("###") if p.strip()]
+                if len(parts) == len(texts):
+                    return parts
+                elif len(parts) > 0:
+                    return [parts[i] if i < len(parts) else texts[i] for i in range(len(texts))]
         except Exception as e:
             logger.warning(f"Batched translation exception: {e}. Falling back to concurrent.")
 
@@ -217,41 +218,41 @@ class SarvamTTSClient:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=45.0) as client:
-                res = await client.post(self.tts_url, headers=headers, json=payload)
-                if res.status_code != 200:
-                    logger.error(f"Sarvam TTS Error ({res.status_code}): {res.text}")
-                    return {
-                        "success": False,
-                        "audio_base64": None,
-                        "audio_bytes": None,
-                        "format": "wav",
-                        "error": f"Sarvam TTS API Error: {res.text}"
-                    }
-
-                data = res.json()
-                audios: List[str] = data.get("audios", [])
-                if not audios or not audios[0]:
-                    return {
-                        "success": False,
-                        "audio_base64": None,
-                        "audio_bytes": None,
-                        "format": "wav",
-                        "error": "No audio returned from Sarvam TTS."
-                    }
-
-                b64_audio = audios[0]
-                audio_bytes = base64.b64decode(b64_audio)
-
+            client = await get_async_http_client()
+            res = await client.post(self.tts_url, headers=headers, json=payload)
+            if res.status_code != 200:
+                logger.error(f"Sarvam TTS Error ({res.status_code}): {res.text}")
                 return {
-                    "success": True,
-                    "audio_base64": b64_audio,
-                    "audio_bytes": audio_bytes,
+                    "success": False,
+                    "audio_base64": None,
+                    "audio_bytes": None,
                     "format": "wav",
-                    "sample_rate": sample_rate,
-                    "language_code": lang_code,
-                    "error": None
+                    "error": f"Sarvam TTS API Error: {res.text}"
                 }
+
+            data = res.json()
+            audios: List[str] = data.get("audios", [])
+            if not audios or not audios[0]:
+                return {
+                    "success": False,
+                    "audio_base64": None,
+                    "audio_bytes": None,
+                    "format": "wav",
+                    "error": "No audio returned from Sarvam TTS."
+                }
+
+            b64_audio = audios[0]
+            audio_bytes = base64.b64decode(b64_audio)
+
+            return {
+                "success": True,
+                "audio_base64": b64_audio,
+                "audio_bytes": audio_bytes,
+                "format": "wav",
+                "sample_rate": sample_rate,
+                "language_code": lang_code,
+                "error": None
+            }
 
         except Exception as e:
             logger.error(f"Sarvam TTS exception: {e}")

@@ -20,8 +20,13 @@ async def lifespan(app: FastAPI):
             await asyncio.to_thread(get_embedding_model)
         except Exception:
             pass
-    asyncio.create_task(_preload())
+    # Complete the warm-up before accepting requests. Otherwise the first
+    # request can race the loader and pay the full model download/initialization
+    # cost, and concurrent requests can load the model more than once.
+    await _preload()
     yield
+    from app.core.http_client import close_async_http_client
+    await close_async_http_client()
 
 app = FastAPI(
     title=settings.PROJECT_NAME,

@@ -161,6 +161,7 @@ async def stream_dynamic_turn_sse(
         return
 
     # 1. Translate question AND touch options concurrently via Sarvam AI batch translation
+    localized_after_translation = False
     if language != "en":
         items_to_translate = []
         needs_q_trans = not native_q and bool(next_q_en)
@@ -176,6 +177,41 @@ async def stream_dynamic_turn_sse(
             items_to_translate.extend(opts_labels)
 
         if items_to_translate:
+            # Let the kiosk render a usable answer as soon as the LLM returns.
+            # Localization continues below and updates the same UI elements via
+            # the localized_text/touch_options events. This removes translation
+            # latency from time-to-first-answer without dropping the native text.
+            if needs_q_trans and next_q_en:
+                yield await format_sse_event("text_chunk", {
+                    "text": next_q_en,
+                    "english_text": next_q_en,
+                    "is_localized": False,
+                })
+            if needs_opts_trans and touch_opts:
+                english_chips = []
+                for i, opt in enumerate(touch_opts):
+                    if isinstance(opt, dict):
+                        opt_id = opt.get("id", f"opt_{i}")
+                        label = opt.get("label", "")
+                        value = opt.get("value", label)
+                        slot_tag = opt.get("slot_tag")
+                    else:
+                        opt_id = getattr(opt, "id", f"opt_{i}")
+                        label = getattr(opt, "label", "")
+                        value = getattr(opt, "value", label)
+                        slot_tag = getattr(opt, "slot_tag", None)
+                    english_chips.append({
+                        "id": opt_id,
+                        "label": label,
+                        "english_label": label,
+                        "value": value,
+                        "slot_tag": slot_tag,
+                    })
+                yield await format_sse_event("touch_options", {
+                    "touch_options": english_chips,
+                    "is_localized": False,
+                })
+
             try:
                 translated_items = await sarvam_tts_service.translate_batch_async(
                     texts=items_to_translate,
@@ -207,6 +243,7 @@ async def stream_dynamic_turn_sse(
                         "value": val,
                         "slot_tag": slot_tag
                     })
+            localized_after_translation = needs_q_trans or needs_opts_trans
         else:
             if not native_q:
                 native_q = next_q_en
@@ -229,16 +266,28 @@ async def stream_dynamic_turn_sse(
                     "slot_tag": slot_tag
                 })
 
-    # 2. Progressive SSE: IMMEDIATELY emit question text & clickable touch options to screen! (~2.1s mark)
-    if native_q:
-        yield await format_sse_event("text_chunk", {
+    # 2. Emit the localized update after the batch translation completes. If
+    # the early English event above was used, do not duplicate the text event.
+    if localized_after_translation:
+        yield await format_sse_event("localized_text", {
             "text": native_q,
-            "english_text": next_q_en
+            "english_text": next_q_en,
+            "touch_options": list(localized_chips or []),
         })
+        yield await format_sse_event("touch_options", {
+            "touch_options": list(localized_chips or []),
+            "is_localized": True,
+        })
+    else:
+        if native_q:
+            yield await format_sse_event("text_chunk", {
+                "text": native_q,
+                "english_text": next_q_en
+            })
 
-    yield await format_sse_event("touch_options", {
-        "touch_options": list(localized_chips or [])
-    })
+        yield await format_sse_event("touch_options", {
+            "touch_options": list(localized_chips or [])
+        })
 
     # 3. Stream state update
     yield await format_sse_event("state_update", {

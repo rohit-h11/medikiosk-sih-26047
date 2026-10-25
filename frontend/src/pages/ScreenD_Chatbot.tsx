@@ -409,6 +409,22 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
             break;
           }
 
+          case 'localized_text': {
+            // The stream may first render the English LLM answer, then replace
+            // it with Sarvam's native-language translation once available.
+            const localizedText = evt.text || '';
+            if (localizedText && activeBotMsgId) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === activeBotMsgId
+                    ? { ...m, text: localizedText, textEnglish: evt.english_text || m.textEnglish, isStreaming: true }
+                    : m
+                )
+              );
+            }
+            break;
+          }
+
           case 'audio_chunk': {
             // Streamed synthesized Sarvam speech audio (<700ms TTFA)
             if (evt.audio_base64) {

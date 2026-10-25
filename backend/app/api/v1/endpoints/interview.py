@@ -10,6 +10,7 @@ import json
 import logging
 import uuid
 import asyncio
+import time
 from typing import Optional, List, Dict, Any, AsyncGenerator
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -21,6 +22,7 @@ from app.ai.asr.sarvam_tts_client import sarvam_tts_service
 from app.ai.rag.retriever import (
     retrieve_patient_history_async, 
     retrieve_clinical_guidelines_async,
+    retrieve_dual_context_async,
     build_conversational_rag_query,
     store_dialogue_summary_in_rag_async
 )
@@ -194,6 +196,12 @@ async def _execute_turn_logic(
     chief_complaint_hint: Optional[str]
 ) -> Dict[str, Any]:
     """Unified turn controller handling ASR, session state transitions, RAG, and LLM reasoning."""
+    turn_started = time.perf_counter()
+    stage_times: Dict[str, float] = {}
+
+    def mark_stage(name: str, started_at: float) -> None:
+        stage_times[name] = round((time.perf_counter() - started_at) * 1000, 1)
+
     active_session_id = session_id or f"sess_{uuid.uuid4().hex[:10]}"
     norm_hosp = (hospital_type or "allopathy").lower().strip()
     
@@ -262,6 +270,9 @@ async def _execute_turn_logic(
             session.patient_context.age = patient_info.get("age")
             session.patient_context.gender = patient_info.get("gender")
 
+    session_ready_at = time.perf_counter()
+    mark_stage("session_setup_ms", turn_started)
+
     # 1.1 Reconcile history from client payload without duplicate patient entries
     if conversation_history_raw and not session.history:
         try:
@@ -321,6 +332,9 @@ async def _execute_turn_logic(
     if not patient_native and not session.history:
         patient_native = "नमस्ते" if language == "hi" else "Hello"
         patient_english = "Hello"
+
+    input_ready_at = time.perf_counter()
+    mark_stage("input_parse_ms", session_ready_at)
 
     # 3. Handle Static Ayurveda Phases (Turns 1-15)
     # --------------------------------------------------------------------------
@@ -420,23 +434,15 @@ async def _execute_turn_logic(
             patient_utterance=patient_english
         )
         
-        # Parallel Execution of Collection 1 (Guidelines/NAMASTE) and Collection 2 (Patient History)
-        guidelines_task = retrieve_clinical_guidelines_async(
-            query_text=rag_query,
-            top_k=5,
-            similarity_threshold=0.35,
-            domain=hospital_type if hospital_type in ["ayurveda", "allopathy"] else None
-        )
-        patient_rag_task = retrieve_patient_history_async(
-            patient_id=patient_id,
-            query_text=rag_query,
-            top_k=5,
-            similarity_threshold=0.35
-        )
-
         try:
             guidelines_results, patient_results = await asyncio.wait_for(
-                asyncio.gather(guidelines_task, patient_rag_task, return_exceptions=True),
+                retrieve_dual_context_async(
+                    patient_id=patient_id,
+                    query_text=rag_query,
+                    domain=hospital_type if hospital_type in ["ayurveda", "allopathy"] else None,
+                    top_k=5,
+                    similarity_threshold=0.35,
+                ),
                 timeout=0.6
             )
         except asyncio.TimeoutError:
@@ -475,6 +481,9 @@ async def _execute_turn_logic(
                 session.accumulated_rag_snippets.append(s)
     except Exception as e:
         logger.warning(f"Dual-RAG context retrieval exception: {e}")
+
+    rag_ready_at = time.perf_counter()
+    mark_stage("rag_ms", input_ready_at)
 
     # 1. Immediately persist patient message to Kiosk SQLite DB
     if patient_native:
@@ -537,6 +546,9 @@ async def _execute_turn_logic(
             except Exception as summary_err:
                 logger.warning(f"Gemini clinical summary generation exception: {summary_err}")
 
+    llm_ready_at = time.perf_counter()
+    mark_stage("llm_ms", rag_ready_at)
+
     # Update in-memory session
     session.clinical_state = turn_result.state
     session.is_completed = turn_result.should_stop
@@ -594,6 +606,9 @@ async def _execute_turn_logic(
                 "slot_tag": opt.get("slot_tag")
             })
 
+    translation_ready_at = time.perf_counter()
+    mark_stage("output_translation_ms", llm_ready_at)
+
     # Persist assistant message & updated SOCRATES state to Kiosk SQLite DB
     try:
         append_kiosk_message(
@@ -622,6 +637,9 @@ async def _execute_turn_logic(
             clinical_summary=turn_result.clinical_summary or "Intake completed",
             socrates_state=turn_result.state
         ))
+
+    stage_times["total_before_tts_ms"] = round((time.perf_counter() - turn_started) * 1000, 1)
+    logger.info("interview_turn_timing session=%s stages=%s", active_session_id, stage_times)
 
     return {
         "session_id": active_session_id,
@@ -859,16 +877,15 @@ async def stream_interview_turn(
                 patient_utterance=patient_english
             )
             
-            guidelines_task = retrieve_clinical_guidelines_async(
-                query_text=rag_query, top_k=5, similarity_threshold=0.35,
-                domain=hospital_type if hospital_type in ["ayurveda", "allopathy"] else None
-            )
-            patient_rag_task = retrieve_patient_history_async(
-                patient_id=patient_id, query_text=rag_query, top_k=5, similarity_threshold=0.35
-            )
             try:
                 guidelines_results, patient_results = await asyncio.wait_for(
-                    asyncio.gather(guidelines_task, patient_rag_task, return_exceptions=True),
+                    retrieve_dual_context_async(
+                        patient_id=patient_id,
+                        query_text=rag_query,
+                        domain=hospital_type if hospital_type in ["ayurveda", "allopathy"] else None,
+                        top_k=5,
+                        similarity_threshold=0.35,
+                    ),
                     timeout=0.6
                 )
             except asyncio.TimeoutError:
@@ -1045,7 +1062,13 @@ async def process_interview_turn(
     if "static_question" in turn_data:
         sq = turn_data["static_question"]
         q_text = sq.get("text", "")
+        tts_started = time.perf_counter()
         audio_b64 = await sarvam_tts_service.synthesize_speech_async(q_text, language=language)
+        logger.info(
+            "interview_turn_timing session=%s stages=%s",
+            active_session_id,
+            {"static_tts_ms": round((time.perf_counter() - tts_started) * 1000, 1)},
+        )
         
         touch_opts = [
             TouchOptionResponse(
@@ -1080,7 +1103,13 @@ async def process_interview_turn(
     audio_b64 = None
 
     if next_q_native:
+        tts_started = time.perf_counter()
         audio_b64 = await sarvam_tts_service.synthesize_speech_async(next_q_native, language=language)
+        logger.info(
+            "interview_turn_tts session=%s tts_ms=%.1f",
+            active_session_id,
+            (time.perf_counter() - tts_started) * 1000,
+        )
 
     # Touch options response (using clinically localized options)
     touch_options_resp: List[TouchOptionResponse] = []
@@ -1096,12 +1125,10 @@ async def process_interview_turn(
 
     closing_utt = None
     if turn_res.closing_message:
-        native_closing = turn_res.closing_message
-        if language != "en":
-            try:
-                native_closing = await sarvam_tts_service.translate_text_async(turn_res.closing_message, source_lang="en", target_lang=language)
-            except Exception:
-                pass
+        # _execute_turn_logic already translated the closing text as the
+        # assistant payload. Reuse it instead of paying for a second Sarvam
+        # translation request on every completed turn.
+        native_closing = turn_data.get("native_assistant_text") or turn_res.closing_message
         closing_utt = UtterancePair(native=native_closing, english=turn_res.closing_message)
 
     return InterviewTurnResponse(

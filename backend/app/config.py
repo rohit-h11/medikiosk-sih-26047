@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # AI & Vision LLM API Keys
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
+    # Smaller Groq model is sufficient for short structured dialogue turns and
+    # materially reduces time-to-first-token. Override in .env if needed.
+    GROQ_DIALOGUE_MODEL: str = os.getenv("GROQ_DIALOGUE_MODEL", "llama-3.1-8b-instant")
+    DIALOGUE_MAX_TOKENS: int = int(os.getenv("DIALOGUE_MAX_TOKENS", "512"))
     # Bhashini AI API Credentials (Indian Languages ASR/TTS/Translation)
     BHASHINI_USER_ID: str = os.getenv("BHASHINI_USER_ID", "")
     BHASHINI_API_KEY: str = os.getenv("BHASHINI_API_KEY", "")

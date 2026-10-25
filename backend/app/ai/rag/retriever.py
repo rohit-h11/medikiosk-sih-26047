@@ -1,6 +1,7 @@
 # backend/app/ai/rag/retriever.py
 import asyncio
 import logging
+import threading
 from typing import List, Dict, Any, Optional
 from app.db import get_supabase_client
 try:
@@ -24,18 +25,21 @@ def mark_supabase_offline(reason: str = ""):
 
 # Global singleton for SentenceTransformer embedding model
 _embedding_model = None
+_embedding_model_lock = threading.Lock()
 
 def get_embedding_model():
     """Loads and caches the BAAI/bge-small-en-v1.5 model (384 dimensions)."""
     global _embedding_model
     if _embedding_model is None:
-        try:
-            from sentence_transformers import SentenceTransformer
-            logger.info("Loading BAAI/bge-small-en-v1.5 model...")
-            _embedding_model = SentenceTransformer("BAAI/bge-small-en-v1.5")
-        except Exception as e:
-            logger.warning(f"Could not load sentence-transformers: {e}. Vector RAG fallback enabled.")
-            _embedding_model = None
+        with _embedding_model_lock:
+            if _embedding_model is None:
+                try:
+                    from sentence_transformers import SentenceTransformer
+                    logger.info("Loading BAAI/bge-small-en-v1.5 model...")
+                    _embedding_model = SentenceTransformer("BAAI/bge-small-en-v1.5")
+                except Exception as e:
+                    logger.warning(f"Could not load sentence-transformers: {e}. Vector RAG fallback enabled.")
+                    _embedding_model = None
     return _embedding_model
 
 def generate_embedding(text: str) -> List[float]:
@@ -143,6 +147,47 @@ async def retrieve_patient_history_async(
             return []
         logger.warning(f"RAG vector search encountered error: {e}. Executing chronological SQL fallback...")
         return await asyncio.to_thread(_chronological_fallback)
+
+
+async def retrieve_dual_context_async(
+    patient_id: str,
+    query_text: str,
+    domain: Optional[str] = None,
+    top_k: int = 5,
+    similarity_threshold: float = 0.35,
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Retrieve both RAG collections while encoding the query only once."""
+    shared_embedding: Optional[List[float]] = None
+    try:
+        model = await asyncio.to_thread(get_embedding_model)
+        if model is not None:
+            shared_embedding = await generate_embedding_async(query_text)
+    except Exception as exc:
+        logger.warning(f"Shared RAG embedding failed; retrievers will fall back independently: {exc}")
+
+    guidelines_task = retrieve_clinical_guidelines_async(
+        query_text=query_text,
+        top_k=top_k,
+        similarity_threshold=similarity_threshold,
+        domain=domain,
+        precomputed_embedding=shared_embedding,
+    )
+    patient_task = retrieve_patient_history_async(
+        patient_id=patient_id,
+        query_text=query_text,
+        top_k=top_k,
+        similarity_threshold=similarity_threshold,
+        precomputed_embedding=shared_embedding,
+    )
+    guidelines_results, patient_results = await asyncio.gather(
+        guidelines_task,
+        patient_task,
+        return_exceptions=True,
+    )
+    return (
+        guidelines_results if isinstance(guidelines_results, list) else [],
+        patient_results if isinstance(patient_results, list) else [],
+    )
 
 async def store_dialogue_summary_in_rag_async(
     patient_id: str,

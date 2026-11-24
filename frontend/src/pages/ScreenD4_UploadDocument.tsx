@@ -219,7 +219,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
               
               setUploadedDoc({
                 name: 'Uploaded via Mobile',
-                previewUrl: 'https://cdn-icons-png.flaticon.com/512/337/337946.png', // Placeholder icon
+                previewUrl: '',
                 ocrResult: pollData.result,
               });
               setIsProcessing(false);
@@ -576,7 +576,11 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
           {/* Header Summary */}
           <div className="figma-review-header">
             <div className="figma-review-header-left">
-              <img src={uploadedDoc.previewUrl} alt="Preview" className="figma-review-thumb" />
+              {uploadedDoc.previewUrl ? (
+                <img src={uploadedDoc.previewUrl} alt="Preview" className="figma-review-thumb" />
+              ) : (
+                <FileText className="figma-review-thumb" aria-hidden="true" />
+              )}
               <div className="figma-review-meta">
                 <span className="figma-review-title">{getDocTypeDisplay()}</span>
                 <span className="figma-review-subtitle">

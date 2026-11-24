@@ -1,11 +1,19 @@
 import time
 import logging
+import uuid
 from typing import Callable
 from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+from app.core.pipeline import PipelineError, PipelineConsoleFormatter, log_event, request_id
 
 logging.basicConfig(level=logging.INFO)
+for handler in logging.getLogger().handlers:
+    if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
+        handler.setFormatter(PipelineConsoleFormatter("%(levelname)s:%(name)s:%(message)s"))
+# Provider request URLs may contain credentials. Use the structured stage logs instead.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("medikiosk.middleware")
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
@@ -15,6 +23,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         start_time = time.time()
+        token = request_id.set(uuid.uuid4().hex)
         client_ip = request.client.host if request.client else "unknown"
         
         logger.info(f"--> [REQ] {request.method} {request.url.path} from {client_ip}")
@@ -23,6 +32,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
             process_time = (time.time() - start_time) * 1000
             response.headers["X-Process-Time-Ms"] = f"{process_time:.2f}"
+            response.headers["X-Request-ID"] = request_id.get()
             
             logger.info(f"<-- [RESP] {request.method} {request.url.path} - Status: {response.status_code} ({process_time:.2f}ms)")
             return response
@@ -30,6 +40,8 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             process_time = (time.time() - start_time) * 1000
             logger.error(f"<-- [ERROR] {request.method} {request.url.path} failed after {process_time:.2f}ms: {exc}")
             raise exc
+        finally:
+            request_id.reset(token)
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """
@@ -47,6 +59,11 @@ def setup_exception_handlers(app: FastAPI) -> None:
     """
     Registers global exception handlers for uncaught application errors.
     """
+    @app.exception_handler(PipelineError)
+    async def pipeline_exception_handler(request: Request, exc: PipelineError):
+        log_event("turn.failed", level=logging.ERROR, **{k: v for k, v in exc.public().items() if k != "request_id"})
+        return JSONResponse(status_code=exc.status_code, content={"success": False, "error": exc.public()})
+
     @app.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception):
         logger.error(f"Unhandled Exception at {request.url.path}: {str(exc)}", exc_info=True)

@@ -24,7 +24,7 @@ class LocalWhisperASRService:
                 self._model = WhisperModel(self.model_size, device=self.device, compute_type=self.compute_type)
                 logger.info("faster-whisper model loaded successfully!")
             except ImportError:
-                raise RuntimeError("faster-whisper is not installed. Please install faster-whisper or use Sarvam AI / Groq Whisper.")
+                raise RuntimeError("faster-whisper is not installed. Please install faster-whisper to use offline transcription.")
         return self._model
 
     def transcribe_audio(

@@ -18,7 +18,7 @@ if SUPABASE_URL and SUPABASE_KEY:
     try:
         supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
         _supabase_enabled = True
-        logger.info(f"Connected to Supabase at {SUPABASE_URL}")
+        logger.info(f"Supabase client initialized for {SUPABASE_URL}; connectivity not yet verified")
     except Exception as e:
         logger.warning(f"Could not initialize Supabase client: {e}")
         _supabase_enabled = False

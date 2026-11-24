@@ -212,7 +212,7 @@ async def run_dialogue_turn():
         print(f"  [{idx}] {snip}")
 
     # -------------------------------------------------------------
-    # INVOKE CURRENT DIALOGUE MANAGER (Groq / Gemini)
+    # Invoke the Gemini dialogue manager.
     # -------------------------------------------------------------
     print("\n" + "="*80)
     print("🧠 D. INVOKING CLINICAL DIALOGUE MANAGER (LLM INFERENCE)")

@@ -8,25 +8,27 @@ from app.core.middleware import (
 )
 from app.api.v1.router import api_router
 
-import asyncio
 from contextlib import asynccontextmanager
+from app.core.http_client import close_async_http_client
+from app.core.pipeline import log_event
+from app.core.startup import StartupLogFilter, load_startup_embeddings, verify_external_dependencies
+import logging
+
+logging.getLogger("uvicorn.error").addFilter(StartupLogFilter())
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Pre-warm embedding model in background thread to avoid 17s cold start on first turn
-    async def _preload():
-        try:
-            from app.ai.rag.retriever import get_embedding_model
-            await asyncio.to_thread(get_embedding_model)
-        except Exception:
-            pass
-    # Complete the warm-up before accepting requests. Otherwise the first
-    # request can race the loader and pay the full model download/initialization
-    # cost, and concurrent requests can load the model more than once.
-    await _preload()
-    yield
-    from app.core.http_client import close_async_http_client
-    await close_async_http_client()
+    try:
+        await verify_external_dependencies()
+        await load_startup_embeddings()
+        log_event("pipeline.configured", dialogue_provider="gemini", model=settings.GEMINI_DIALOGUE_MODEL,
+                  content_logging=settings.DIALOGUE_LOG_CONTENT, rag_timeout_seconds=settings.RAG_TIMEOUT_SECONDS,
+                  llm_timeout_seconds=settings.DIALOGUE_TIMEOUT_SECONDS)
+        app.state.startup_ready = True
+        yield
+    finally:
+        app.state.startup_ready = False
+        await close_async_http_client()
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -67,5 +69,7 @@ async def root():
 async def health_check():
     return {
         "status": "healthy",
+        "startup_ready": getattr(app.state, "startup_ready", False),
+        "embedding_status": "ready" if getattr(app.state, "startup_ready", False) else "not_started",
         "timestamp": "ok"
     }

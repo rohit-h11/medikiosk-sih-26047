@@ -69,6 +69,7 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
 }) => {
   const navigate = useNavigate();
   const { t, language, setLanguage, supportedLanguages } = useTranslation();
+  const [turnError, setTurnError] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [isLangMenuOpen, setIsLangMenuOpen] = useState<boolean>(false);
 
@@ -239,32 +240,18 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
   const submitTurn = async (audioBlob?: Blob, textInput?: string, optionId?: string) => {
     if (isProcessingTurn || isCompleted) return;
     setIsProcessingTurn(true);
+    setTurnError(null);
 
     // Stop any previous speech playback on new turn
     stopAudio();
 
-    // 1. Immediately create or update user chat bubble in UI
+    // Show the user's turn while the backend processes it.
     const tempUserText = textInput || (audioBlob ? `🎤 ${t('chatbot_transcribing')}` : (optionId ? optionId : t('chatbot_option_selected')));
-    const userMsgId = liveMsgIdRef.current || `msg_user_${Date.now()}`;
-    liveMsgIdRef.current = null;
+    const userMsgId = `msg_user_${Date.now()}`;
 
-    setMessages((prev) => {
-      const exists = prev.some((m) => m.id === userMsgId);
-      if (exists) {
-        return prev.map((m) =>
-          m.id === userMsgId ? { ...m, text: textInput || m.text || tempUserText } : m
-        );
-      }
-      return [
-        ...prev,
-        {
-          id: userMsgId,
-          role: 'patient',
-          text: tempUserText,
-        },
-      ];
-    });
+    setMessages((prev) => [...prev, { id: userMsgId, role: 'patient', text: tempUserText }]);
 
+    let activeBotMsgId: string | null = null;
     try {
       const formData = new FormData();
       if (audioBlob) {
@@ -299,16 +286,11 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
           role: m.role,
           content: m.textEnglish || m.text,
         })),
-        {
-          role: 'patient',
-          content: textInput || (optionId ? optionId : tempUserText),
-        },
       ];
       formData.append('conversation_history', JSON.stringify(historyPayload));
 
-      // Attempt Server-Sent Events (SSE) streaming endpoint first (/api/v1/dialogue/stream-turn)
-      let streamSucceeded = false;
-      let activeBotMsgId: string | null = null;
+      // One submission only: service failures must not replay the turn on an alias.
+      let receivedDone = false;
 
       try {
         let response = await fetch('/api/v1/dialogue/stream-turn', {
@@ -317,15 +299,12 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
         });
 
         if (!response.ok) {
-          // Fallback to interview/stream alias if needed
-          response = await fetch('/api/v1/interview/stream', {
-            method: 'POST',
-            body: formData,
-          });
+          const failure = await response.json().catch(() => null);
+          const error = failure?.error;
+          throw new Error(error?.message ? `${error.message}${error.request_id ? ` (Reference: ${error.request_id})` : ''}` : `Server error: HTTP ${response.status}`);
         }
-
-        if (response.ok && response.body) {
-          streamSucceeded = true;
+        if (!response.body) throw new Error('The server returned no interview stream.');
+        {
           const reader = response.body.getReader();
           const decoder = new TextDecoder('utf-8');
           let buffer = '';
@@ -347,19 +326,16 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
                   const jsonStr = line.replace(/^data:\s*/, '').trim();
                   if (!jsonStr) continue;
 
-                  try {
-                    const evt = JSON.parse(jsonStr);
-                    handleSseEvent(evt);
-                  } catch (parseErr) {
-                    console.warn('SSE JSON parse error:', parseErr, jsonStr);
-                  }
+                  const evt = JSON.parse(jsonStr);
+                  handleSseEvent(evt);
                 }
               }
             }
           }
         }
+        if (!receivedDone) throw new Error('The connection ended before the interview turn completed. Please try again.');
       } catch (streamErr) {
-        console.warn('SSE streaming fetch error, falling back to standard /turn:', streamErr);
+        throw streamErr;
       }
 
       // Handle individual SSE events emitted by streaming orchestrator
@@ -482,7 +458,12 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
             break;
           }
 
+          case 'error': {
+            throw new Error(`${evt.message || 'The interview service failed.'}${evt.request_id ? ` (Reference: ${evt.request_id})` : ''}`);
+          }
+
           case 'done': {
+            receivedDone = true;
             if (evt.is_completed) {
               setIsCompleted(true);
             }
@@ -499,167 +480,32 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
         }
       }
 
-      // Fallback: If streaming wasn't available, hit standard /turn endpoint
-      if (!streamSucceeded) {
-        const fbResponse = await fetch('/api/v1/interview/turn', {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (!fbResponse.ok) {
-          throw new Error(`Server error: HTTP ${fbResponse.status}`);
-        }
-
-        const data = await fbResponse.json();
-
-        // Update patient utterance
-        const userText =
-          data.patient_utterance?.native ||
-          textInput ||
-          (audioBlob ? `🎤 ${t('chatbot_voice_response')}` : t('chatbot_option_selected'));
-
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === userMsgId
-              ? { ...m, text: userText, textEnglish: data.patient_utterance?.english }
-              : m
-          )
-        );
-
-        if (data.red_flag_alert?.is_red_flag) {
-          setRedFlagWarning(data.red_flag_alert.emergency_message || 'Critical emergency symptom detected.');
-        }
-
-        if (data.next_question) {
-          const botMsg: ChatMessage = {
-            id: `msg_bot_${Date.now()}`,
-            role: 'assistant',
-            text: data.next_question.native || data.next_question.english,
-            textEnglish: data.next_question.english,
-          };
-          setMessages((prev) => [...prev, botMsg]);
-          enqueueAudioChunk(data.audio_response?.audio_base64);
-        } else if (data.is_completed && data.closing_message) {
-          const closingMsg: ChatMessage = {
-            id: `msg_closing_${Date.now()}`,
-            role: 'assistant',
-            text: data.closing_message.native || data.closing_message.english,
-            textEnglish: data.closing_message.english,
-          };
-          setMessages((prev) => [...prev, closingMsg]);
-          enqueueAudioChunk(data.audio_response?.audio_base64);
-        }
-
-        if (data.touch_options && data.touch_options.length > 0) {
-          const newPills: TouchOptionItem[] = data.touch_options.slice(0, 4).map((opt: any) => ({
-            id: opt.id,
-            title: opt.label_native || opt.label,
-            subtitle: opt.slot_tag || t('chatbot_symptom_tag'),
-            value: opt.value || opt.label,
-          }));
-          setPills(newPills);
-        }
-
-        if (data.is_completed) {
-          setIsCompleted(true);
-          if (data.clinical_summary) {
-            setClinicalSummary(data.clinical_summary);
-          }
-        }
-      }
     } catch (err: any) {
       console.error('Turn submission error:', err);
+      setTurnError(err instanceof Error ? err.message : 'This turn could not be completed. Please try again.');
+      setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== activeBotMsgId));
+      setPills([]);
+      setIsCompleted(false);
+      setClinicalSummary(null);
+      stopAudio();
+      if (textInput) setInputMessage(textInput);
     } finally {
       setIsProcessingTurn(false);
     }
   };
 
-  // Real-time Speech WebSocket references
-  const speechWsRef = useRef<WebSocket | null>(null);
-  const liveMsgIdRef = useRef<string | null>(null);
-  const receivedFinalViaWsRef = useRef<boolean>(false);
-
-  // Push-To-Talk Voice integration for the lime green bottom button
   const { isRecording, isProcessing: isVoiceProcessing, startRecording, stopRecording } = usePushToTalk({
-    onAudioChunk: (chunk: Float32Array) => {
-      if (speechWsRef.current && speechWsRef.current.readyState === WebSocket.OPEN) {
-        const int16 = new Int16Array(chunk.length);
-        for (let i = 0; i < chunk.length; i++) {
-          const s = Math.max(-1, Math.min(1, chunk[i]));
-          int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-        }
-        speechWsRef.current.send(int16.buffer);
-      }
-    },
     onAudioReady: async (result) => {
-      if (!result.blob) return;
-      if (receivedFinalViaWsRef.current) {
-        return;
+      if (result.blob) {
+        await submitTurn(result.blob);
       }
-      await submitTurn(result.blob, undefined, undefined);
     },
   });
 
   const handleMicClick = () => {
     if (isRecording) {
-      if (speechWsRef.current && speechWsRef.current.readyState === WebSocket.OPEN) {
-        speechWsRef.current.send(JSON.stringify({ event: 'stop' }));
-      }
       stopRecording();
     } else {
-      receivedFinalViaWsRef.current = false;
-      const msgId = `msg_user_${Date.now()}`;
-      liveMsgIdRef.current = msgId;
-
-      try {
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${wsProto}//${window.location.host}/api/v1/ws/speech?language=${language}&session_id=${activeSessionId}`;
-        const ws = new WebSocket(wsUrl);
-        speechWsRef.current = ws;
-
-        ws.onmessage = (event) => {
-          try {
-            const data = JSON.parse(event.data);
-            if (data.event === 'partial' && data.transcript) {
-              setMessages((prev) => {
-                const targetId = liveMsgIdRef.current;
-                if (!targetId) return prev;
-                const existing = prev.some((m) => m.id === targetId);
-                if (existing) {
-                  return prev.map((m) =>
-                    m.id === targetId ? { ...m, text: data.transcript } : m
-                  );
-                } else {
-                  return [
-                    ...prev,
-                    {
-                      id: targetId,
-                      role: 'patient',
-                      text: data.transcript,
-                    },
-                  ];
-                }
-              });
-            } else if (data.event === 'final' && data.native) {
-              receivedFinalViaWsRef.current = true;
-              submitTurn(undefined, data.native, undefined);
-            }
-          } catch (e) {
-            console.debug('Speech WS parse err', e);
-          }
-        };
-
-        ws.onerror = (err) => {
-          console.warn('Speech WS error, fallback to audio upload', err);
-        };
-
-        ws.onclose = () => {
-          speechWsRef.current = null;
-        };
-      } catch (err) {
-        console.warn('Speech WS connection error:', err);
-      }
-
       startRecording();
     }
   };
@@ -784,6 +630,17 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
         )}
 
         {/* Emergency Red Flag Alert Notification */}
+        {turnError && (
+          <div role="alert" className="figma-chatbot-redflag">
+            <AlertTriangle size={20} />
+            <div>
+              <strong>Interview turn could not be completed</strong>
+              <div>{turnError}</div>
+              <div>Please try again after the service issue is resolved, or ask the kiosk operator for help.</div>
+            </div>
+          </div>
+        )}
+
         {redFlagWarning && (
           <div className="figma-chatbot-redflag-alert">
             <AlertTriangle size={26} color="#dc2626" />

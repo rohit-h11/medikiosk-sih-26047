@@ -1,14 +1,13 @@
-import logging
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status
 from pydantic import BaseModel
-from app.ai.asr import bhashini_asr_service, local_whisper_service, groq_whisper_service
+from app.ai.asr import SarvamASRClient, local_whisper_service, sarvam_tts_service
 from app.ai.asr.safety import ASRSafetyEvaluator
 from app.config import settings
-
-logger = logging.getLogger(__name__)
+from app.core.pipeline import PipelineError
 
 router = APIRouter(prefix="/audio", tags=["Audio & Speech Recognition"])
+sarvam_asr = SarvamASRClient()
 
 
 class TranscribeResponse(BaseModel):
@@ -45,13 +44,7 @@ async def transcribe_audio_endpoint(
     target_language: Optional[str] = Form(None, description="Optional target language for simultaneous translation"),
     audio_format: Optional[str] = Form(None, description="Audio format ('wav', 'webm', 'mp3'). Auto-detected if omitted.")
 ):
-    """
-    Transcribes uploaded patient Push-to-Talk audio payload.
-    Pipeline priority:
-    1. Bhashini ASR API (if credentials present)
-    2. Groq Whisper Large v3 (if GROQ_API_KEY present)
-    3. Local faster-whisper (Offline engine)
-    """
+    """Transcribes uploaded audio and optionally translates it using Sarvam."""
     if not file.filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded audio file must have a filename.")
 
@@ -64,83 +57,60 @@ async def transcribe_audio_endpoint(
     if audio_format in ["string", "", "null", "none"]:
         audio_format = None
 
-    if not audio_format:
-        ext = file.filename.split(".")[-1].lower()
-        audio_format = ext if ext in ["wav", "webm", "mp3", "flac", "ogg"] else "wav"
+    filename = file.filename
+    if audio_format and audio_format.lower() in {"wav", "webm", "mp3", "flac", "ogg"}:
+        filename = f"recording.{audio_format.lower()}"
 
-    # Step 1: Try Bhashini if configured
-    final_transcript = ""
-    translated_text = None
     final_language = language
-    is_mock = False
-    error = None
-    success_flag = False
-
-    if bhashini_asr_service.is_configured:
-        result = await bhashini_asr_service.transcribe_audio(
+    transcript = ""
+    translated_text = None
+    threshold = settings.ASR_CONFIDENCE_THRESHOLD
+    try:
+        result = await sarvam_asr.transcribe_async(
             audio_bytes=audio_bytes,
-            source_language=language,
-            audio_format=audio_format,
-            target_language=target_language
-        )
-        if result["success"]:
-            final_transcript = result["transcript"]
-            translated_text = result.get("translated_text")
-            final_language = result["language"]
-            success_flag = True
-        else:
-            error = result.get("error")
-
-    # Step 2: Try Groq Whisper (Whisper-Large-v3-Turbo) if configured
-    if not success_flag and groq_whisper_service.is_configured:
-        logger.info("Calling Groq Whisper-Large-v3-Turbo API for high-accuracy ASR...")
-        groq_res = await groq_whisper_service.transcribe_audio(
-            audio_bytes=audio_bytes,
+            filename=filename,
             language=language,
-            audio_format=audio_format
+            translate_english=False,
         )
-        if groq_res["success"]:
-            final_transcript = groq_res["transcript"]
-            final_language = groq_res.get("detected_language", language)
-            success_flag = True
-        else:
-            error = groq_res.get("error")
-
-    # Step 3: Fallback to local faster-whisper (Offline engine)
-    if not success_flag:
-        logger.info("Bhashini/Groq unconfigured or failed. Falling back to local faster-whisper engine.")
-        local_result = local_whisper_service.transcribe_audio(
+        transcript = result["transcript"]
+        source_language = result.get("language_code") or language
+        if source_language == "unknown":
+            source_language = language
+        final_language = source_language.split("-", 1)[0]
+        safety = ASRSafetyEvaluator.evaluate(
             audio_bytes=audio_bytes,
-            language=language if language else None,
-            task="transcribe",
-            audio_format=audio_format
+            transcript=transcript,
+            language_code=final_language,
+            threshold=threshold,
         )
-        final_transcript = local_result["transcript"]
-        final_language = local_result.get("detected_language", language)
-        success_flag = local_result["success"]
-        error = local_result.get("error") if not success_flag else "Local whisper fallback used."
-
-    # Run clinical safety guardrail and confidence evaluation
-    safety = ASRSafetyEvaluator.evaluate(
-        audio_bytes=audio_bytes,
-        transcript=final_transcript,
-        language_code=final_language,
-        threshold=settings.ASR_CONFIDENCE_THRESHOLD
-    )
+        if safety.passed and target_language:
+            translated_text = await sarvam_tts_service.translate_text_async(
+                transcript, source_lang=source_language, target_lang=target_language
+            )
+    except PipelineError as exc:
+        return TranscribeResponse(
+            success=False,
+            transcript=transcript,
+            language=final_language,
+            target_language=target_language,
+            error=exc.message,
+            threshold=threshold,
+            requires_retry=exc.retryable,
+            failure_reason=exc.code,
+            speak_again_prompt=ASRSafetyEvaluator.get_speak_again_prompt(language) if exc.status_code == 422 else None,
+        )
 
     return TranscribeResponse(
-        success=safety.passed and success_flag,
-        transcript=final_transcript,
-        translated_text=translated_text if safety.passed else None,
+        success=safety.passed,
+        transcript=transcript,
+        translated_text=translated_text,
         language=final_language,
         target_language=target_language,
-        is_mock=is_mock,
-        error=error if (not safety.passed or not success_flag) else None,
         confidence_score=safety.confidence_score,
         threshold=safety.threshold,
-        requires_retry=safety.requires_retry or (not success_flag),
-        failure_reason=safety.failure_reason or ("asr_engine_failed" if not success_flag else None),
-        speak_again_prompt=safety.speak_again_prompt if (safety.requires_retry or not success_flag) else None
+        requires_retry=safety.requires_retry,
+        failure_reason=safety.failure_reason,
+        speak_again_prompt=safety.speak_again_prompt if safety.requires_retry else None,
     )
 
 

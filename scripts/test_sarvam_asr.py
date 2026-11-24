@@ -4,7 +4,7 @@ import sys
 import httpx
 
 # 1. Provide your key directly or via environment
-SARVAM_API_KEY = os.getenv("SARVAM_API_KEY", "sk_y5p0h22s_jzClDL7O2V6TjXxhvHxKpQBo")
+SARVAM_API_KEY = os.getenv("SARVAM_API_KEY", "")
 
 def translate_to_english(text: str, source_language_code: str = "hi-IN") -> str:
     """

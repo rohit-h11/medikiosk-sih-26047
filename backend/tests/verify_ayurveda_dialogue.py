@@ -113,8 +113,8 @@ async def main():
             print(f"   Touch Options ({len(result.touch_options)}): {[o.label for o in result.touch_options]}")
             history.append(ConversationMessage(role="assistant", content=q))
 
-        # Pacing sleep for Groq TPM limit
-        print("\n   [Waiting 6s for Groq TPM buffer...]")
+        # Space out requests on the free tier.
+        print("\n   [Waiting 6s between Gemini requests...]")
         await asyncio.sleep(6.0)
 
     print("\n" + "="*85)

@@ -40,7 +40,7 @@ PATIENT AYURVEDIC BASELINE (STEP A1 & A2 CONTEXT):
 - **Baseline Prakriti**: {prakriti}
 - **Dashavidha Profile**: Sattva: {dashavidha.get('sattva', 'Madhyama')} | Satmya: {dashavidha.get('satmya', 'Madhyama')} | Vyayama: {dashavidha.get('vyayama_shakti', 'Madhyama')} | Vaya: {dashavidha.get('vaya_category', 'Madhya')}
 
-RETRIEVED PATIENT RECORDS (DIAGNOSES, LABS, MEDS) & AYURVEDIC GUIDELINES (NAMASTE):
+RETRIEVED PATIENT RECORDS (DIAGNOSES, LABS, MEDS) & AYURVEDIC GUIDELINES:
 {rag_formatted}
 
 CLINICAL INQUIRY DIMENSIONS (AYURVEDIC ROGI-ROGA PARIKSHA):
@@ -98,7 +98,12 @@ CLINICAL REASONING RULES (HOW A REAL VAIDYA TAKES HISTORY):
    - For every single question asked, provide 3 to 4 distinct, helpful `touch_options` that directly answer your ONE question. Each option must have `id`, `label`, `value`, and `slot_tag`.
    - Option labels MUST be descriptive phrases in English (e.g. "Sharp intense appetite", "Sluggish slow digestion", "White coated tongue in morning", "Loose burning motions").
 
-6. OUTPUT FORMAT (Strict JSON):
+6. CODING AND SUMMARY:
+   - Do not assign or invent any NAMASTE code during the interview. provisional_namaste_code must be null.
+   - This is the interview planning stage. Even at closure clinical_summary must be null.
+   - Supply a primary working impression only when supported; it remains provisional. A separate verified lookup and final summary stage follows closure.
+
+7. OUTPUT FORMAT (Strict JSON):
 {{
   "should_stop": boolean,
   "next_question": string or null,
@@ -112,7 +117,7 @@ CLINICAL REASONING RULES (HOW A REAL VAIDYA TAKES HISTORY):
     "koshtha": string or null,
     "nidra_pattern": string or null,
     "ahara_vihara_triggers": ["string"],
-    "provisional_namaste_code": string or null
+    "provisional_namaste_code": null
   }},
   "covered_slots": ["string"],
   "missing_slots": ["string"],

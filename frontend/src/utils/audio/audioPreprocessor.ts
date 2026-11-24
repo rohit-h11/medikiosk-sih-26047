@@ -1,6 +1,6 @@
 /**
  * MediKiosk Clinical Audio Preprocessor & DSP Pipeline
- * Preprocesses patient voice recordings for optimal speech recognition accuracy (Whisper / Bhashini / Sarvam):
+ * Preprocesses patient voice recordings for speech recognition:
  * 1. DC Offset Removal
  * 2. High-Quality 16kHz Resampling
  * 3. STFT Spectral Subtraction (eliminates fan noise, motor hum, and air turbulence hiss)

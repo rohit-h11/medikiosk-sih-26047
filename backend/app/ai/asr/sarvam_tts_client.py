@@ -1,20 +1,11 @@
-# backend/app/ai/asr/sarvam_tts_client.py
+"""Sarvam translation and speech; failures are explicit, never mock successes."""
 import base64
-import logging
-import httpx
 from typing import Optional, Dict, Any, List
 from app.config import settings
-from app.core.http_client import get_async_http_client
+from app.core.pipeline import PipelineError, log_event, provider_post
 
-logger = logging.getLogger(__name__)
 
 class SarvamTTSClient:
-    """
-    Client for Sarvam AI Text-to-Speech (Bulbul models) and Translation (Mayura model).
-    Supports 11 Indian languages: Hindi (hi-IN), Bengali (bn-IN), Gujarati (gu-IN),
-    Kannada (kn-IN), Malayalam (ml-IN), Marathi (mr-IN), Odia (od-IN), Punjabi (pa-IN),
-    Tamil (ta-IN), Telugu (te-IN), and Indian English (en-IN).
-    """
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         self.api_key = api_key or settings.SARVAM_API_KEY
         self.tts_model = model or "bulbul:v3"
@@ -22,9 +13,13 @@ class SarvamTTSClient:
         self.translate_url = "https://api.sarvam.ai/translate"
 
     @property
-    def is_configured(self) -> bool:
-        """Check if Sarvam API key is configured."""
-        return bool(self.api_key and self.api_key.strip())
+    def is_configured(self):
+        return bool(self.api_key and self.api_key.strip() and not self.api_key.startswith("your-"))
+
+    def _headers(self, stage):
+        if not self.is_configured:
+            raise PipelineError(stage, "missing_api_key", "Sarvam API key is not configured.", status_code=503)
+        return {"api-subscription-key": self.api_key, "Content-Type": "application/json"}
 
     def _normalize_lang_code(self, lang: str) -> str:
         """Converts short ISO code ('hi') to Sarvam format ('hi-IN')."""
@@ -50,229 +45,56 @@ class SarvamTTSClient:
             return mapping[lang_lower]
         return lang if "-" in lang else f"{lang}-IN"
 
-    async def translate_text_async(
-        self,
-        text: str,
-        source_lang: str = "en",
-        target_lang: str = "hi"
-    ) -> str:
-        """
-        Translates text between English and Indian languages using Sarvam Mayura model.
-        """
+    async def translate_text_async(self, text: str, source_lang: str = "en", target_lang: str = "hi") -> str:
         if not text or not text.strip():
             return ""
-
-        src_code = self._normalize_lang_code(source_lang)
-        tgt_code = self._normalize_lang_code(target_lang)
-
-        # If source and target are the same, return as is
-        if src_code == tgt_code:
+        source, target = self._normalize_lang_code(source_lang), self._normalize_lang_code(target_lang)
+        if source == target:
             return text
+        data = await provider_post("translation", "Sarvam", self.translate_url,
+            headers=self._headers("translation"), json={
+                "input": text, "source_language_code": source, "target_language_code": target,
+                "speaker_gender": "Female", "mode": "formal", "model": "mayura:v1"})
+        translated = data.get("translated_text")
+        if not isinstance(translated, str) or not translated.strip():
+            raise PipelineError("translation", "empty_translation", "Sarvam returned no translation.")
+        log_event("sarvam.translation", source_language=source, target_language=target,
+                  content={"input": text, "output": translated})
+        return translated
 
-        if not self.is_configured:
-            logger.warning("SARVAM_API_KEY not configured. Skipping translation.")
-            return text
-
-        headers = {
-            "api-subscription-key": self.api_key,
-            "Content-Type": "application/json",
-            "User-Agent": "MediKiosk-Speech-Engine/1.0",
-            "Accept": "application/json"
-        }
-        payload = {
-            "input": text,
-            "source_language_code": src_code,
-            "target_language_code": tgt_code,
-            "speaker_gender": "Female",
-            "mode": "formal",
-            "model": "mayura:v1"
-        }
-
-        try:
-            client = await get_async_http_client()
-            res = await client.post(self.translate_url, headers=headers, json=payload)
-            if res.status_code == 200:
-                data = res.json()
-                return data.get("translated_text", text)
-            logger.error(f"Sarvam Translation error ({res.status_code}): {res.text}")
-            return text
-        except Exception as e:
-            logger.error(f"Sarvam translation exception: {e}")
-            return text
-
-    async def translate_batch_async(
-        self,
-        texts: List[str],
-        source_lang: str = "en",
-        target_lang: str = "hi"
-    ) -> List[str]:
-        """
-        Batches multiple short texts (e.g. question + options) into a single HTTP translation request using delimiter.
-        Saves ~1.5s per turn by avoiding 5 separate concurrent round-trips to Sarvam.
-        """
+    async def translate_batch_async(self, texts: List[str], source_lang: str = "en", target_lang: str = "hi") -> List[str]:
         if not texts:
             return []
-
-        src_code = self._normalize_lang_code(source_lang)
-        tgt_code = self._normalize_lang_code(target_lang)
-
-        if src_code == tgt_code or not self.is_configured:
+        if self._normalize_lang_code(source_lang) == self._normalize_lang_code(target_lang):
             return texts
+        translated = await self.translate_text_async("\n###\n".join(texts), source_lang, target_lang)
+        parts = [part.strip() for part in translated.split("###")]
+        if len(parts) != len(texts) or any(not part for part in parts):
+            raise PipelineError("translation", "invalid_translation", "Sarvam returned an incomplete question/options translation.", retryable=True)
+        return parts
 
-        delimiter = "\n###\n"
-        combined_input = delimiter.join([t.strip() for t in texts])
-
-        headers = {
-            "api-subscription-key": self.api_key,
-            "Content-Type": "application/json",
-            "User-Agent": "MediKiosk-Speech-Engine/1.0",
-            "Accept": "application/json"
-        }
-        payload = {
-            "input": combined_input,
-            "source_language_code": src_code,
-            "target_language_code": tgt_code,
-            "speaker_gender": "Female",
-            "mode": "formal",
-            "model": "mayura:v1"
-        }
-
-        try:
-            client = await get_async_http_client()
-            res = await client.post(self.translate_url, headers=headers, json=payload)
-            if res.status_code == 200:
-                translated_blob = res.json().get("translated_text", "")
-                parts = [p.strip() for p in translated_blob.split("###") if p.strip()]
-                if len(parts) == len(texts):
-                    return parts
-                elif len(parts) > 0:
-                    return [parts[i] if i < len(parts) else texts[i] for i in range(len(texts))]
-        except Exception as e:
-            logger.warning(f"Batched translation exception: {e}. Falling back to concurrent.")
-
-        # Fallback: concurrent individual translations
-        import asyncio
-        return await asyncio.gather(*[
-            self.translate_text_async(t, source_lang=source_lang, target_lang=target_lang)
-            for t in texts
-        ])
-
-    async def text_to_speech_async(
-        self,
-        text: str,
-        language: str = "hi",
-        speaker: str = "priya", # 'priya', 'kavya', 'shreya', 'aditya', 'rahul', 'neha'
-        sample_rate: int = 16000,
-        pace: float = 1.0
-    ) -> Dict[str, Any]:
-        """
-        Synthesizes text into spoken audio using Sarvam Bulbul model.
-
-        Returns:
-            Dict with:
-            - success (bool)
-            - audio_base64 (str)
-            - audio_bytes (bytes)
-            - format ("wav")
-            - language_code (str)
-            - error (Optional[str])
-        """
+    async def text_to_speech_async(self, text: str, language: str = "hi", speaker: str = "priya",
+                                   sample_rate: int = 16000, pace: float = 1.0) -> Dict[str, Any]:
         if not text or not text.strip():
-            return {
-                "success": False,
-                "audio_base64": None,
-                "audio_bytes": None,
-                "format": "wav",
-                "error": "Input text is empty."
-            }
-
-        if not self.is_configured:
-            logger.warning("SARVAM_API_KEY not configured. Operating in fallback mock mode.")
-            return {
-                "success": False,
-                "audio_base64": None,
-                "audio_bytes": None,
-                "format": "wav",
-                "error": "SARVAM_API_KEY is not configured in backend/.env."
-            }
-
+            raise PipelineError("tts", "empty_text", "There is no text to speak.")
         lang_code = self._normalize_lang_code(language)
-        headers = {
-            "api-subscription-key": self.api_key,
-            "Content-Type": "application/json",
-            "User-Agent": "MediKiosk-Speech-Engine/1.0",
-            "Accept": "application/json"
-        }
-
-        # Truncate to 500 characters if input is too long for single utterance
-        clean_text = text.strip()[:500]
-
-        payload = {
-            "inputs": [clean_text],
-            "target_language_code": lang_code,
-            "speaker": speaker,
-            "pace": pace,
-            "speech_sample_rate": sample_rate,
-            "enable_preprocessing": True,
-            "model": self.tts_model
-        }
-
+        data = await provider_post("tts", "Sarvam", self.tts_url, headers=self._headers("tts"), json={
+            "inputs": [text.strip()], "target_language_code": lang_code, "speaker": speaker,
+            "pace": pace, "speech_sample_rate": sample_rate, "enable_preprocessing": True, "model": self.tts_model})
         try:
-            client = await get_async_http_client()
-            res = await client.post(self.tts_url, headers=headers, json=payload)
-            if res.status_code != 200:
-                logger.error(f"Sarvam TTS Error ({res.status_code}): {res.text}")
-                return {
-                    "success": False,
-                    "audio_base64": None,
-                    "audio_bytes": None,
-                    "format": "wav",
-                    "error": f"Sarvam TTS API Error: {res.text}"
-                }
+            encoded = data["audios"][0]
+            decoded = base64.b64decode(encoded, validate=True)
+            if not decoded:
+                raise ValueError()
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise PipelineError("tts", "empty_audio", "Sarvam returned no valid speech audio.") from None
+        log_event("sarvam.speech", model=self.tts_model, language=lang_code, audio_bytes=len(decoded),
+                  content={"text": text})
+        return {"success": True, "audio_base64": encoded, "audio_bytes": decoded,
+                "format": "wav", "sample_rate": sample_rate, "language_code": lang_code, "error": None}
 
-            data = res.json()
-            audios: List[str] = data.get("audios", [])
-            if not audios or not audios[0]:
-                return {
-                    "success": False,
-                    "audio_base64": None,
-                    "audio_bytes": None,
-                    "format": "wav",
-                    "error": "No audio returned from Sarvam TTS."
-                }
+    async def synthesize_speech_async(self, text: str, language: str = "hi", **kwargs) -> str:
+        return (await self.text_to_speech_async(text, language=language, **kwargs))["audio_base64"]
 
-            b64_audio = audios[0]
-            audio_bytes = base64.b64decode(b64_audio)
 
-            return {
-                "success": True,
-                "audio_base64": b64_audio,
-                "audio_bytes": audio_bytes,
-                "format": "wav",
-                "sample_rate": sample_rate,
-                "language_code": lang_code,
-                "error": None
-            }
-
-        except Exception as e:
-            logger.error(f"Sarvam TTS exception: {e}")
-            return {
-                "success": False,
-                "audio_base64": None,
-                "audio_bytes": None,
-                "format": "wav",
-                "error": str(e)
-            }
-
-    async def synthesize_speech_async(
-        self,
-        text: str,
-        language: str = "hi",
-        **kwargs
-    ) -> Optional[str]:
-        """Convenience helper returning raw base64 audio string or None."""
-        res = await self.text_to_speech_async(text, language=language, **kwargs)
-        return res.get("audio_base64")
-
-# Global singleton service
 sarvam_tts_service = SarvamTTSClient()

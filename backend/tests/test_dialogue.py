@@ -10,6 +10,7 @@ Tests:
 7. In-memory session store lifecycle
 """
 
+import os
 import pytest
 import asyncio
 from app.ai.dialogue import (
@@ -65,6 +66,7 @@ def test_red_flag_negative_routine():
 # 2. SOCRATES Dialogue Generation Tests
 # -------------------------------------------------------------
 
+@pytest.mark.skipif(os.getenv("RUN_LIVE_LLM_TESTS") != "1", reason="Explicitly opt in to paid live LLM integration checks")
 @pytest.mark.asyncio
 async def test_initial_turn_generation_with_complaint():
     """Initial turn generates a focused question with touchscreen options."""
@@ -80,6 +82,7 @@ async def test_initial_turn_generation_with_complaint():
     assert len(result.next_question) > 5
     assert len(result.touch_options) >= 3
 
+@pytest.mark.skipif(os.getenv("RUN_LIVE_LLM_TESTS") != "1", reason="Explicitly opt in to paid live LLM integration checks")
 @pytest.mark.asyncio
 async def test_initial_turn_without_complaint():
     """When no context/history provided, asks for initial chief complaint."""
@@ -89,6 +92,7 @@ async def test_initial_turn_without_complaint():
     assert "symptom" in result.next_question.lower() or "bring" in result.next_question.lower()
     assert len(result.touch_options) >= 3
 
+@pytest.mark.skipif(os.getenv("RUN_LIVE_LLM_TESTS") != "1", reason="Explicitly opt in to paid live LLM integration checks")
 @pytest.mark.asyncio
 async def test_anti_repetition_in_dialogue():
     """Verify that when site and onset are answered, the LLM targets other SOCRATES slots."""
@@ -111,6 +115,7 @@ async def test_anti_repetition_in_dialogue():
     # The next question should inquire about character, radiation, severity, or relieving factors
     assert result.missing_slots != []
 
+@pytest.mark.skipif(os.getenv("RUN_LIVE_LLM_TESTS") != "1", reason="Explicitly opt in to paid live LLM integration checks")
 @pytest.mark.asyncio
 async def test_dialogue_stopping_condition():
     """Verify that full coverage of SOCRATES slots results in should_stop = True and clinical summary."""
@@ -134,6 +139,7 @@ async def test_dialogue_stopping_condition():
     assert len(result.clinical_summary) > 20
     assert result.closing_message is not None
 
+@pytest.mark.skipif(os.getenv("RUN_LIVE_LLM_TESTS") != "1", reason="Explicitly opt in to paid live LLM integration checks")
 @pytest.mark.asyncio
 async def test_emergency_red_flag_triggers_stop():
     """Emergency utterance triggers immediate stop with red flag alert."""
@@ -148,6 +154,7 @@ async def test_emergency_red_flag_triggers_stop():
     assert result.red_flag_alert is not None
     assert result.red_flag_alert.is_red_flag is True
 
+@pytest.mark.skipif(os.getenv("RUN_LIVE_LLM_TESTS") != "1", reason="Explicitly opt in to paid live LLM integration checks")
 @pytest.mark.asyncio
 async def test_dict_input_compatibility():
     """Verify get_next_dialogue_turn works with plain Python dictionaries."""

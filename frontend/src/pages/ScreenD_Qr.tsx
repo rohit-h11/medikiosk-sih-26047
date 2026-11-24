@@ -212,7 +212,7 @@ export const ScreenD_Qr: React.FC<ScreenDProps> = ({ onBack, onLoginSuccess }) =
           dob: p.dob || '1995-01-01',
           mobile: p.phone || p.mobile,
           abhaAddress: p.abha_address || 'beneficiary@abdm',
-          photoUrl: p.photo_url || 'https://ijnostquvznatsiwqdej.supabase.co/storage/v1/object/public/patient-photos/profiles/mohan_kumar.jpg',
+          photoUrl: p.photo_url,
           recordsCount: p.records_count ?? 8,
           documentsCount: p.documents_count ?? 0,
           prakriti: p.prakriti,
@@ -229,7 +229,6 @@ export const ScreenD_Qr: React.FC<ScreenDProps> = ({ onBack, onLoginSuccess }) =
           gender: 'M',
           dob: '2002-05-12',
           abhaAddress: 'rohit.hudlikar@abdm',
-          photoUrl: 'https://ijnostquvznatsiwqdej.supabase.co/storage/v1/object/public/patient-photos/profiles/rohit_hudlikar.jpg',
           recordsCount: 8,
           documentsCount: 0,
         };

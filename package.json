@@ -4,8 +4,9 @@
   "private": true,
   "description": "MediKiosk — AI Voice & Touch Clinical Intake Kiosk",
   "scripts": {
-    "dev": "concurrently -n \"backend,frontend\" -c \"cyan,magenta\" --kill-others \"npm run dev:backend\" \"npm run dev:frontend\"",
-    "dev:backend": "cd backend && (venv\\Scripts\\python.exe -m uvicorn app.main:app --reload || python -m uvicorn app.main:app --reload)",
+    "dev": "concurrently -n \"backend,frontend\" -c \"cyan,magenta\" --kill-others \"npm run dev:backend\" \"npm run dev:frontend:ready\"",
+    "dev:backend": "cd backend && (if exist venv\\Scripts\\python.exe (venv\\Scripts\\python.exe -X utf8 -m uvicorn app.main:app) else (python -X utf8 -m uvicorn app.main:app))",
+    "dev:frontend:ready": "node scripts/wait_for_backend.cjs && npm run dev:frontend",
     "dev:frontend": "cd frontend && npm run dev",
     "build": "cd frontend && npm run build"
   },

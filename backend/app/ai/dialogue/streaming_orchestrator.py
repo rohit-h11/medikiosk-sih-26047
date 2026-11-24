@@ -59,18 +59,15 @@ async def stream_static_turn_sse(
     })
     
     # 2. Synthesize & stream spoken audio
-    try:
-        audio_b64 = await sarvam_tts_service.synthesize_speech_async(
-            text=question_text,
-            language=language
-        )
-        if audio_b64:
-            yield await format_sse_event("audio_chunk", {
-                "audio_base64": audio_b64,
-                "text": question_text
-            })
-    except Exception as e:
-        logger.warning(f"Static turn TTS synthesis fallback: {e}")
+    audio_b64 = await sarvam_tts_service.synthesize_speech_async(
+        text=question_text,
+        language=language
+    )
+    if audio_b64:
+        yield await format_sse_event("audio_chunk", {
+            "audio_base64": audio_b64,
+            "text": question_text
+        })
     
     # 3. Emit touch options
     touch_options = []
@@ -101,15 +98,11 @@ async def localize_touch_option(opt: Dict[str, Any], language: str = "hi") -> Di
     native_label = label
 
     if language != "en" and label:
-        try:
-            native_label = await sarvam_tts_service.translate_text_async(
-                label,
-                source_lang="en",
-                target_lang=language
-            )
-        except Exception as e:
-            logger.warning(f"Dynamic option translation error for '{label}': {e}")
-            native_label = label
+        native_label = await sarvam_tts_service.translate_text_async(
+            label,
+            source_lang="en",
+            target_lang=language
+        )
 
     return {
         "id": opt.get("id"),
@@ -137,18 +130,16 @@ async def stream_dynamic_turn_sse(
     clinical_state = raw_result.get("state", raw_result.get("socrates_state", {}))
     is_completed = raw_result.get("should_stop", False)
     summary = raw_result.get("clinical_summary")
-    is_red_flag = raw_result.get("is_red_flag", False)
-    red_flag_details = raw_result.get("red_flag_details")
+    alert = raw_result.get("red_flag_alert") or {}
+    is_red_flag = alert.get("is_red_flag", raw_result.get("is_red_flag", False))
+    red_flag_details = alert.get("emergency_message") or raw_result.get("red_flag_details")
     
     # If Red Flag detected, emit immediate emergency event
     if is_red_flag:
         alert_msg = red_flag_details or "High-risk clinical emergency detected. Transferring to emergency triage."
         native_alert = alert_msg
         if language != "en":
-            try:
-                native_alert = await sarvam_tts_service.translate_text_async(alert_msg, source_lang="en", target_lang=language)
-            except Exception:
-                pass
+            native_alert = await sarvam_tts_service.translate_text_async(alert_msg, source_lang="en", target_lang=language)
         
         audio_b64 = await sarvam_tts_service.synthesize_speech_async(native_alert, language=language)
         yield await format_sse_event("red_flag", {
@@ -157,8 +148,7 @@ async def stream_dynamic_turn_sse(
             "message": native_alert,
             "audio_base64": audio_b64
         })
-        yield await format_sse_event("done", {"is_completed": True})
-        return
+
 
     # 1. Translate question AND touch options concurrently via Sarvam AI batch translation
     localized_after_translation = False
@@ -212,15 +202,11 @@ async def stream_dynamic_turn_sse(
                     "is_localized": False,
                 })
 
-            try:
-                translated_items = await sarvam_tts_service.translate_batch_async(
-                    texts=items_to_translate,
-                    source_lang="en",
-                    target_lang=language
-                )
-            except Exception as e:
-                logger.warning(f"Batch translation exception: {e}")
-                translated_items = items_to_translate
+            translated_items = await sarvam_tts_service.translate_batch_async(
+                texts=items_to_translate,
+                source_lang="en",
+                target_lang=language
+            )
 
             idx = 0
             if needs_q_trans:
@@ -298,28 +284,22 @@ async def stream_dynamic_turn_sse(
 
     # 4. Synthesize and emit audio chunk in background (~3.0s mark)
     if native_q:
-        try:
-            audio_b64 = await sarvam_tts_service.synthesize_speech_async(
-                text=native_q,
-                language=language
-            )
-            if audio_b64:
-                yield await format_sse_event("audio_chunk", {
-                    "audio_base64": audio_b64,
-                    "text": native_q
-                })
-        except Exception as e:
-            logger.warning(f"Audio chunk synthesis exception: {e}")
+        audio_b64 = await sarvam_tts_service.synthesize_speech_async(
+            text=native_q,
+            language=language
+        )
+        if audio_b64:
+            yield await format_sse_event("audio_chunk", {
+                "audio_base64": audio_b64,
+                "text": native_q
+            })
 
     # 6. If interview completed, emit clinical summary & closing message
     if is_completed:
         closing = raw_result.get("closing_message", "Thank you. Your clinical intake details are saved for your doctor.")
         native_closing = closing
         if language != "en":
-            try:
-                native_closing = await sarvam_tts_service.translate_text_async(closing, source_lang="en", target_lang=language)
-            except Exception:
-                pass
+            native_closing = await sarvam_tts_service.translate_text_async(closing, source_lang="en", target_lang=language)
                 
         closing_audio = await sarvam_tts_service.synthesize_speech_async(native_closing, language=language)
         

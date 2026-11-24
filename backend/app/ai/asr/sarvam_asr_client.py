@@ -1,9 +1,11 @@
 # backend/app/ai/asr/sarvam_asr_client.py
 import httpx
 from typing import Optional, Dict, Any
+import logging
+from mimetypes import guess_type
 from app.config import settings
 from app.ai.asr.safety import ASRSafetyEvaluator, ASRSafetyResult
-from app.core.http_client import get_async_http_client
+from app.core.pipeline import PipelineError, log_event, provider_post
 
 class SarvamASRClient:
     """
@@ -87,11 +89,13 @@ class SarvamASRClient:
             "model": "mayura:v1"
         }
 
-        client = await get_async_http_client()
-        res = await client.post(self.translate_url, headers=headers, json=payload)
-        if res.status_code == 200:
-            return res.json().get("translated_text", text)
-        return text
+        data = await provider_post("input_translation", "Sarvam", self.translate_url, headers=headers, json=payload)
+        translated = data.get("translated_text")
+        if not isinstance(translated, str) or not translated.strip():
+            raise PipelineError("input_translation", "empty_translation", "Sarvam returned no English translation.")
+        log_event("sarvam.input_translation", source_language=source_language_code,
+                  content={"native": text, "english": translated})
+        return translated
 
     async def transcribe_async(
         self,
@@ -107,7 +111,13 @@ class SarvamASRClient:
         if not self.api_key:
             self.api_key = settings.SARVAM_API_KEY
             if not self.api_key:
-                raise ValueError("SARVAM_API_KEY is not configured.")
+                raise PipelineError("asr", "missing_api_key", "Sarvam API key is not configured.", status_code=503)
+
+        acoustic = ASRSafetyEvaluator.analyze_acoustic_signal(audio_bytes)
+        if acoustic.get("unusable") or acoustic.get("rms") == 0.0:
+            reason = "unusable_audio" if acoustic.get("unusable") else "silence_detected"
+            log_event("sarvam.input_rejected", level=logging.WARNING, code=reason, audio_bytes=len(audio_bytes), acoustic=acoustic)
+            raise PipelineError("asr", reason, "The recording is empty, silent, or damaged. Please record again.", status_code=422, retryable=True)
 
         confidence_threshold = threshold if threshold is not None else getattr(settings, "ASR_CONFIDENCE_THRESHOLD", 0.65)
         lang_code = self._normalize_lang_code(language)
@@ -116,20 +126,20 @@ class SarvamASRClient:
             "User-Agent": "MediKiosk-Speech-Engine/1.0",
             "Accept": "application/json"
         }
-        files = {"file": (filename, audio_bytes, "audio/wav")}
+        media_type = guess_type(filename)[0] or "application/octet-stream"
+        files = {"file": (filename, audio_bytes, media_type)}
         data = {
             "model": self.model,
             "language_code": lang_code,
             "with_diarization": "false"
         }
 
-        client = await get_async_http_client()
-        response = await client.post(self.stt_url, headers=headers, files=files, data=data)
-        if response.status_code != 200:
-            raise RuntimeError(f"Sarvam API Error ({response.status_code}): {response.text}")
-
-        result = response.json()
-        raw_transcript = result.get("transcript", "").strip()
+        result = await provider_post("asr", "Sarvam", self.stt_url, headers=headers, files=files, data=data)
+        raw_transcript = result.get("transcript")
+        if not isinstance(raw_transcript, str):
+            log_event("sarvam.invalid_response", level=logging.ERROR, code="invalid_transcript", transcript_type=type(raw_transcript).__name__)
+            raise PipelineError("asr", "invalid_transcript", "Sarvam returned no valid transcript. Please try again.", retryable=True)
+        raw_transcript = raw_transcript.strip()
         detected_lang = result.get("language_code", lang_code)
         language_prob = result.get("language_probability")
         request_id = result.get("request_id")
@@ -140,12 +150,22 @@ class SarvamASRClient:
             transcript=raw_transcript,
             model_probability=language_prob,
             language_code=detected_lang,
-            threshold=confidence_threshold
+            threshold=confidence_threshold,
+            enforce_confidence_threshold=False
         )
 
+        log_event("sarvam.transcription", model=self.model, language=detected_lang,
+                  confidence=language_prob, provider_request_id=request_id,
+                  safety_passed=safety_result.passed,
+                  safety_failure_reason=safety_result.failure_reason,
+                  diagnostic_score=safety_result.confidence_score,
+                  confidence_threshold_applied=False,
+                  safety_metrics=safety_result.metrics,
+                  content={"transcript": raw_transcript})
+        if not raw_transcript or not safety_result.passed:
+            raise PipelineError("asr", safety_result.failure_reason or "empty_transcription", "Speech could not be understood reliably. Please speak again or type your answer.", status_code=422, retryable=True)
         english_transcript = raw_transcript
-        # Only perform translation if speech passed safety/intelligibility check
-        if safety_result.passed and translate_english and raw_transcript:
+        if translate_english:
             src_lang = detected_lang if detected_lang != "unknown" else "hi-IN"
             english_transcript = await self.translate_to_english_async(raw_transcript, src_lang)
 

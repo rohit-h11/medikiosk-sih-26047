@@ -1,6 +1,10 @@
 import asyncio
 import json
 import os
+import logging
+from app.ai.rag.history_quality import useful_chunk, history_id, document_content_id, validate_embedding
+
+logger = logging.getLogger("medikiosk.rag.inserter")
 from pathlib import Path
 from typing import Union, List, Dict, Any, Optional
 from dotenv import load_dotenv
@@ -48,8 +52,14 @@ async def ingest_extracted_document_async(
     
     Returns the count of successfully ingested chunks.
     """
+    original_count = len(rag_chunks)
+    rag_chunks = [chunk for chunk in rag_chunks if useful_chunk(chunk)]
+    logger.info("History chunk validation: accepted=%s skipped=%s", len(rag_chunks), original_count - len(rag_chunks))
     if not rag_chunks:
         return 0
+    if not patient_id or patient_id == "UNKNOWN-PATIENT":
+        raise ValueError("A patient ID is required for history ingestion")
+    document_id = document_id or document_content_id(document_type, document_date, rag_chunks)
 
     client = None
     if get_supabase_client:
@@ -62,12 +72,10 @@ async def ingest_extracted_document_async(
         try:
             from supabase import create_client
             if not SUPABASE_URL or not SUPABASE_KEY:
-                print("[ERROR] SUPABASE_URL or SUPABASE_KEY not found in environment.")
-                return 0
+                raise RuntimeError("Supabase credentials unavailable for history ingestion")
             client = create_client(SUPABASE_URL, SUPABASE_KEY)
         except ImportError:
-            print("[ERROR] supabase library not installed. Run: pip install supabase")
-            return 0
+            raise RuntimeError("Supabase library unavailable for history ingestion")
 
     normalized_date = normalize_clinical_date(document_date)
     display_date = normalized_date or document_date or "Recent"
@@ -76,7 +84,7 @@ async def ingest_extracted_document_async(
     texts_to_embed = []
 
     for i, chunk in enumerate(rag_chunks):
-        p_id = chunk.get("metadata", {}).get("patient_id") or patient_id or "UNKNOWN-PATIENT"
+        p_id = patient_id
         header = create_contextual_header(p_id, document_type, display_date)
         full_text = header + chunk.get("content", "").strip()
 
@@ -86,7 +94,7 @@ async def ingest_extracted_document_async(
             "document_id": document_id,
             "category": chunk.get("chunk_type", "clinical_summary"),
             "content": full_text,
-            "metadata": chunk.get("metadata", {}),
+            "metadata": {**chunk.get("metadata", {}), "patient_id": p_id},
             "encounter_date": normalized_date,
             "chunk_index": chunk.get("chunk_index", i),
         })
@@ -94,9 +102,14 @@ async def ingest_extracted_document_async(
     # Generate embeddings asynchronously in a single batch (non-blocking)
     embeddings = await generate_embeddings_batch_async(texts_to_embed)
 
-    rows = []
+    if len(embeddings) != len(chunks_to_embed):
+        raise ValueError("History embedding count does not match chunk count")
+    rows = {}
     for i, meta in enumerate(chunks_to_embed):
-        rows.append({
+        validate_embedding(embeddings[i])
+        row_id = history_id(patient_id, "document", document_id, f"{meta['category']}:{meta['chunk_index']}")
+        rows[row_id] = {
+            "id": row_id,
             "patient_id": meta["patient_id"],
             "document_id": meta["document_id"],
             "category": meta["category"],
@@ -104,11 +117,11 @@ async def ingest_extracted_document_async(
             "metadata": meta["metadata"],
             "encounter_date": meta["encounter_date"],
             "embedding": embeddings[i],
-        })
+        }
 
     # Insert into Supabase table offloaded to background thread
     await asyncio.to_thread(
-        lambda: client.table("patient_structured_vectors").insert(rows).execute()
+        lambda: client.table("patient_structured_vectors").upsert(list(rows.values()), on_conflict="id").execute()
     )
     return len(rows)
 
@@ -128,6 +141,9 @@ async def ingest_ocr_payload_async(
         validated = payload
     else:
         raise TypeError("payload must be a dict or OCRPayload instance")
+
+    if not validated.success:
+        raise ValueError("Cannot ingest an unsuccessful OCR extraction")
 
     patient_id = (
         patient_id_override

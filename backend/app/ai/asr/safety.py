@@ -68,6 +68,7 @@ class ASRSafetyEvaluator:
                 "rms": 0.0,
                 "is_silent": True,
                 "acoustic_score": 0.0,
+                "unusable": True,
                 "note": "Empty or truncated audio payload"
             }
 
@@ -80,6 +81,8 @@ class ASRSafetyEvaluator:
                     return {"rms": 0.0, "is_silent": True, "acoustic_score": 0.0, "note": "0 audio frames"}
 
                 raw_frames = wf.readframes(n_frames)
+                if len(raw_frames) != n_frames * n_channels * sampwidth:
+                    raise ValueError("Truncated PCM frames")
 
                 import numpy as np
                 if sampwidth == 2:  # 16-bit PCM
@@ -120,20 +123,13 @@ class ASRSafetyEvaluator:
                     "duration_sec": round(n_frames / max(1, wf.getframerate()), 2)
                 }
         except Exception as exc:
-            # Fallback heuristic for WebM/MP3/Opus when wave.open cannot parse headers
-            logger.debug(f"Acoustic parser non-WAV fallback: {exc}")
-            import numpy as np
-            raw_arr = np.frombuffer(audio_bytes[:min(len(audio_bytes), 32000)], dtype=np.uint8)
-            byte_std = float(np.std(raw_arr))
-            # Standard deviation of uniform random or speech compressed bytes is typically > 40
-            is_silent = byte_std < 5.0
-            acoustic_score = 0.85 if not is_silent else 0.0
+            # Compressed bytes do not measure acoustic energy. Let Sarvam decode
+            # non-WAV formats; malformed WAV data is a local input error.
             return {
-                "rms": round(byte_std * 20.0, 2),
-                "peak": 1000.0 if not is_silent else 0.0,
-                "is_silent": is_silent,
-                "acoustic_score": acoustic_score,
-                "note": "Container heuristic used"
+                "rms": None, "peak": None, "is_silent": False,
+                "acoustic_score": 0.0,
+                "unusable": audio_bytes.startswith(b"RIFF"),
+                "note": "Invalid WAV payload" if audio_bytes.startswith(b"RIFF") else "Acoustics unavailable for this container",
             }
 
     @staticmethod
@@ -197,7 +193,8 @@ class ASRSafetyEvaluator:
         transcript: str,
         model_probability: Optional[float] = None,
         language_code: Optional[str] = None,
-        threshold: float = 0.65
+        threshold: float = 0.65,
+        enforce_confidence_threshold: bool = True
     ) -> ASRSafetyResult:
         """
         Performs full safety and confidence scoring evaluation on an ASR turn.
@@ -206,20 +203,20 @@ class ASRSafetyEvaluator:
         lexical = cls.analyze_lexical_quality(transcript)
 
         # 1. Immediate Failure Case: Silence / Inaudible Audio
-        if acoustic["is_silent"]:
+        if acoustic.get("unusable") or (acoustic["is_silent"] if enforce_confidence_threshold else acoustic.get("rms") == 0.0):
             return ASRSafetyResult(
                 confidence_score=0.0,
                 threshold=threshold,
                 passed=False,
                 requires_retry=True,
-                failure_reason="silence_detected",
+                failure_reason="unusable_audio" if acoustic.get("unusable") else "silence_detected",
                 speak_again_prompt=cls.get_speak_again_prompt(language_code),
                 speak_again_prompt_en=SPEAK_AGAIN_PROMPTS["en"],
                 metrics={"acoustic": acoustic, "lexical": lexical, "model_probability": model_probability}
             )
 
         # 2. Immediate Failure Case: Empty transcription
-        if lexical["empty"]:
+        if lexical["empty"] or not any(char.isalnum() for char in transcript):
             return ASRSafetyResult(
                 confidence_score=0.0,
                 threshold=threshold,
@@ -256,7 +253,9 @@ class ASRSafetyEvaluator:
             raw_confidence = (0.60 * acoustic["acoustic_score"]) + (0.40 * lexical["lexical_score"])
 
         confidence_score = round(max(0.0, min(1.0, raw_confidence)), 3)
-        passed = confidence_score >= threshold
+        # Sarvam language_probability is not transcription confidence. The legacy
+        # blended score is diagnostic only on the Sarvam path.
+        passed = confidence_score >= threshold if enforce_confidence_threshold else True
         requires_retry = not passed
         failure_reason = None if passed else "low_confidence"
 
@@ -272,6 +271,7 @@ class ASRSafetyEvaluator:
                 "acoustic": acoustic,
                 "lexical": lexical,
                 "model_probability": model_probability,
-                "calibrated_score": confidence_score
+                "diagnostic_score": confidence_score,
+                "confidence_threshold_applied": enforce_confidence_threshold
             }
         )

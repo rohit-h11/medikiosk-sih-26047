@@ -35,9 +35,7 @@ export const ScreenD4_PatientProfile: React.FC<ScreenD4Props> = ({
   const patientName = profile?.name || 'Ayushman Beneficiary';
   const abhaNumber = profile?.abhaNumber || '91-8824-3942-1092';
   const abhaAddress = profile?.abhaAddress || 'beneficiary@abdm';
-  const photoUrl =
-    profile?.photoUrl ||
-    'https://ijnostquvznatsiwqdej.supabase.co/storage/v1/object/public/patient-photos/profiles/rohit_verma.jpg';
+  const photoUrl = profile?.photoUrl;
   const recordsCount = profile?.recordsCount ?? 8;
   const documentsCount = profile?.documentsCount ?? 0;
 

@@ -26,24 +26,16 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "your-service-role-key")
     SUPABASE_JWT_SECRET: str = os.getenv("SUPABASE_JWT_SECRET", "your-supabase-jwt-secret")
     
-    # ABDM / ABHA Sandbox Credentials (Indian Health ID Integration)
-    ABDM_SANDBOX_URL: str = os.getenv("ABDM_SANDBOX_URL", "https://dev.abdm.gov.in/gateway/v0.5")
-    ABDM_CLIENT_ID: str = os.getenv("ABDM_CLIENT_ID", "")
-    ABDM_CLIENT_SECRET: str = os.getenv("ABDM_CLIENT_SECRET", "")
-    
-    # AI & Vision LLM API Keys
+    # Gemini document extraction and interview dialogue
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
-    # Smaller Groq model is sufficient for short structured dialogue turns and
-    # materially reduces time-to-first-token. Override in .env if needed.
-    GROQ_DIALOGUE_MODEL: str = os.getenv("GROQ_DIALOGUE_MODEL", "llama-3.1-8b-instant")
-    DIALOGUE_MAX_TOKENS: int = int(os.getenv("DIALOGUE_MAX_TOKENS", "512"))
-    # Bhashini AI API Credentials (Indian Languages ASR/TTS/Translation)
-    BHASHINI_USER_ID: str = os.getenv("BHASHINI_USER_ID", "")
-    BHASHINI_API_KEY: str = os.getenv("BHASHINI_API_KEY", "")
-    BHASHINI_PIPELINE_ID: str = os.getenv("BHASHINI_PIPELINE_ID", "64115e4f440356001275d691")
-    BHASHINI_INFERENCE_API_KEY: str = os.getenv("BHASHINI_INFERENCE_API_KEY", "")
-    
+    # One explicitly configured dialogue model; no provider/model fallback chain.
+    GEMINI_DIALOGUE_MODEL: str = "gemini-3.6-flash"
+    DIALOGUE_MAX_TOKENS: int = 4096
+    DIALOGUE_TIMEOUT_SECONDS: float = 30.0
+    RAG_TIMEOUT_SECONDS: float = 5.0
+    # Enable only for development using consented/test patient data.
+    DIALOGUE_LOG_CONTENT: bool = False
+    DIALOGUE_LOG_FORMAT: str = "pretty"
     # Document Storage Settings
     STORAGE_BUCKET_DOCUMENTS: str = os.getenv("STORAGE_BUCKET_DOCUMENTS", "patient-medical-records")
     STORE_RAW_ORIGINAL: bool = os.getenv("STORE_RAW_ORIGINAL", "true").lower() in ("true", "1", "yes")

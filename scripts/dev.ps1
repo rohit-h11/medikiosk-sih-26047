@@ -13,10 +13,10 @@ if (-not (Test-Path $venvPy)) {
 
 if ($SeparateWindows) {
     Write-Host "[+] Launching MediKiosk Backend in new window (http://127.0.0.1:8000)..." -ForegroundColor Cyan
-    Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$RootDir\backend'; & '$venvPy' -m uvicorn app.main:app --reload"
+    Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$RootDir\backend'; & '$venvPy' -X utf8 -m uvicorn app.main:app"
     
-    Write-Host "[+] Launching MediKiosk Frontend in new window (http://localhost:5173)..." -ForegroundColor Magenta
-    Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$RootDir\frontend'; npm run dev"
+    Write-Host "[+] MediKiosk Frontend will start after the backend is ready (http://localhost:3000)..." -ForegroundColor Magenta
+    Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$RootDir'; npm run dev:frontend:ready"
     return
 }
 

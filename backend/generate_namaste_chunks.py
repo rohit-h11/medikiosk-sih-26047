@@ -94,7 +94,10 @@ def build_namaste_chunks():
     chunks = []
 
     for idx, row in df.iterrows():
-        raw_code = clean_val(row.get("NAMC_CODE")) or f"AYU-{idx+1:04d}"
+        raw_code = clean_val(row.get("NAMC_CODE"))
+        if not raw_code:
+            print(f"Skipping source row {idx + 2}: no official NAMC_CODE")
+            continue
         code = re.sub(r"\s+", " ", raw_code).strip()
         
         devanagari = sanitize_sanskrit(clean_val(row.get("NAMC_term_DEVANAGARI")))

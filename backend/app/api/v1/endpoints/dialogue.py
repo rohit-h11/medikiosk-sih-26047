@@ -7,9 +7,11 @@ Provides REST API endpoints for hospital kiosk touchscreens:
 - /red-flag-check: Fast emergency screening
 """
 
+import copy
 from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, HTTPException, status, UploadFile, File, Form
 from pydantic import BaseModel, Field
+from app.core.pipeline import PipelineError
 
 from app.ai.dialogue import (
     get_next_dialogue_turn,
@@ -94,6 +96,7 @@ async def start_dialogue_session(request: StartSessionRequest):
 
         session.last_result = turn_result
         session.socrates_state = turn_result.socrates_state
+        session.clinical_state = turn_result.state
         session.turn_count = 1
         if turn_result.should_stop:
             session.is_completed = True
@@ -112,6 +115,8 @@ async def start_dialogue_session(request: StartSessionRequest):
             result=turn_result
         )
 
+    except PipelineError:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -125,7 +130,7 @@ async def submit_dialogue_turn(request: DialogueTurnRequest):
     Appends the response to conversation history, invokes the LLM to assess SOCRATES progress,
     and returns the next relevant clinical question or decides to stop.
     """
-    session = get_session(request.session_id)
+    session = copy.deepcopy(get_session(request.session_id))
     if not session:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -156,12 +161,13 @@ async def submit_dialogue_turn(request: DialogueTurnRequest):
             patient_context=session.patient_context,
             conversation_history=session.history,
             max_turns=session.max_turns,
-            current_socrates_state=session.socrates_state
+            current_state=session.clinical_state
         )
 
         session.turn_count += 1
         session.last_result = turn_result
         session.socrates_state = turn_result.socrates_state
+        session.clinical_state = turn_result.state
 
         if turn_result.should_stop:
             session.is_completed = True
@@ -179,6 +185,8 @@ async def submit_dialogue_turn(request: DialogueTurnRequest):
             result=turn_result
         )
 
+    except PipelineError:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

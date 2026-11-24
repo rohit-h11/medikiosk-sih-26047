@@ -29,7 +29,8 @@ from app.ai.dialogue.dialogue_manager import (
     _format_conversation_history_text,
     detect_inquired_axes
 )
-from app.ai.dialogue.llm_client import call_gemini_llm, call_groq_llm, parse_llm_json_response
+from app.ai.dialogue.llm_client import call_dialogue_llm
+from app.ai.dialogue.response_schema import response_model
 
 DEMO_PATIENT_ID = "PAT-DEMO-RAG-01"
 
@@ -51,14 +52,9 @@ def simulate_patient_answer(question: str) -> str:
         return "It is mainly an acidic burning feeling that gets worse after heavy food and when lying flat."
 
 async def call_resilient_llm(sys_p: str, usr_p: str):
-    """Uses the exact same Groq model (openai/gpt-oss-120b) as Strategy A."""
-    for attempt in range(5):
-        out = await call_groq_llm(sys_p, usr_p)
-        if out:
-            return out
-        print(f"   [Groq TPM rate buffer, pausing 5s before retry (attempt {attempt+1}/5)...]", flush=True)
-        await asyncio.sleep(5.0)
-    return None
+    """Uses the same single-provider, strict-response contract as the kiosk."""
+    schema = response_model(get_protocol("allopathy").target_slots, "allopathy")
+    return await call_dialogue_llm(sys_p, usr_p, schema)
 
 
 async def run_strategy_b_inspector():

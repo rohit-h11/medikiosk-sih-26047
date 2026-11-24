@@ -11,6 +11,8 @@ import logging
 import uuid
 import asyncio
 import time
+import copy
+from app.core.pipeline import PipelineError, log_event, request_id, session_id as pipeline_session_id
 from typing import Optional, List, Dict, Any, AsyncGenerator
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -20,7 +22,7 @@ from app.config import settings
 from app.ai.asr.sarvam_asr_client import SarvamASRClient
 from app.ai.asr.sarvam_tts_client import sarvam_tts_service
 from app.ai.rag.retriever import (
-    retrieve_patient_history_async, 
+    retrieve_patient_history_async,
     retrieve_clinical_guidelines_async,
     retrieve_dual_context_async,
     build_conversational_rag_query,
@@ -35,7 +37,6 @@ from app.ai.dialogue import (
     TouchOption,
     RedFlagAlert,
     scan_text_for_red_flags,
-    generate_gemini_clinical_summary,
     store_full_dialogue_session_async,
     create_session,
     get_session,
@@ -57,6 +58,7 @@ from app.ai.dialogue.streaming_orchestrator import (
     localize_touch_option
 )
 from app.db import get_supabase_client
+from app.db.kiosk_db import commit_kiosk_turn
 from app.db.kiosk_db import (
     get_active_kiosk_session,
     create_or_resume_kiosk_session,
@@ -146,39 +148,70 @@ async def detect_language_from_voice(
     and returns detected language code (e.g. 'ta', 'hi', 'te', 'mr', 'bn', 'gu', 'kn', 'ml', 'pa', 'or', 'as', 'en')
     along with the transcript.
     """
+    content = await audio_file.read()
+    asr_res = await sarvam_asr.transcribe_async(
+        audio_bytes=content,
+        filename=audio_file.filename or "speech.wav",
+        language="unknown",
+        translate_english=True
+    )
+    raw_lang = asr_res.get("language_code", "hi-IN")
+    short_code = raw_lang.split("-")[0].lower()
+    if short_code == "od":
+        short_code = "or"
+    if short_code == "unknown" or not short_code:
+        short_code = "hi"
+
+    return {
+        "success": True,
+        "detected_language": short_code,
+        "language_code": raw_lang,
+        "transcript": asr_res.get("transcript", ""),
+        "english_transcript": asr_res.get("english_transcript", ""),
+        "confidence": asr_res.get("language_probability")
+    }
+
+
+def _commit_turn(session, patient_native, patient_english, selected_option_id, turn_result, native_text, options):
+    messages = []
+    if patient_native:
+        messages.append({"role": "patient", "native": patient_native, "english": patient_english,
+                         "slot_tag": selected_option_id})
+    messages.append({"role": "assistant", "native": native_text,
+                     "english": turn_result.next_question or turn_result.closing_message,
+                     "slot_tag": "question" if turn_result.next_question else "closing", "touch_options": options})
     try:
-        content = await audio_file.read()
-        asr_res = await sarvam_asr.transcribe_async(
-            audio_bytes=content,
-            filename=audio_file.filename or "speech.wav",
-            language="unknown",
-            translate_english=True
-        )
-        raw_lang = asr_res.get("language_code", "hi-IN")
-        short_code = raw_lang.split("-")[0].lower()
-        if short_code == "od":
-            short_code = "or"
-        if short_code == "unknown" or not short_code:
-            short_code = "hi"
-            
-        return {
-            "success": True,
-            "detected_language": short_code,
-            "language_code": raw_lang,
-            "transcript": asr_res.get("transcript", ""),
-            "english_transcript": asr_res.get("english_transcript", ""),
-            "confidence": asr_res.get("language_probability")
-        }
-    except Exception as e:
-        logger.warning(f"Language detection fallback: {e}")
-        return {
-            "success": True,
-            "detected_language": "hi",
-            "language_code": "hi-IN",
-            "transcript": "नमस्ते, मुझे डॉक्टर को दिखाना है",
-            "english_transcript": "Hello, I want to see a doctor",
-            "confidence": 0.95
-        }
+        commit_kiosk_turn(session.session_id, messages, turn_result.state,
+                          session.patient_context.chief_complaint, turn_result.should_stop, session.accumulated_rag_snippets)
+    except Exception as exc:
+        log_event("persistence.failed", level=logging.ERROR, exception_type=type(exc).__name__)
+        raise PipelineError("persistence", "save_failed", "The interview turn could not be saved. Please contact the operator.", status_code=503) from None
+    session.last_result = turn_result
+    session.turn_count += 1
+    save_session(session)
+    log_event("turn.saved", message_count=len(messages), is_completed=turn_result.should_stop)
+
+
+async def _parse_patient_input(audio_bytes, filename, text_response, selected_option_id, language, has_history):
+    if audio_bytes is not None:
+        if not audio_bytes:
+            raise PipelineError("asr", "empty_audio", "No speech was recorded. Please record again.", status_code=422, retryable=True)
+        result = await sarvam_asr.transcribe_async(audio_bytes=audio_bytes, filename=filename or "patient_audio.wav",
+                                                 language=language, translate_english=True)
+        native, english = result["transcript"], result["english_transcript"]
+    elif text_response and text_response.strip():
+        native = text_response.strip()
+        english = await sarvam_tts_service.translate_text_async(native, source_lang=language, target_lang="en") if language != "en" else native
+    elif selected_option_id:
+        raise PipelineError("input", "missing_option_text", "The selected answer has no text. Please choose it again.", status_code=422)
+    elif has_history:
+        raise PipelineError("input", "empty_input", "Please speak or type an answer.", status_code=422)
+    else:
+        native, english = "", ""
+    log_event("turn.input", language=language, input_type="audio" if audio_bytes is not None else "text",
+              content={"native": native, "english": english})
+    return native, english
+
 
 # ------------------------------------------------------------------------------
 # Core Turn Processing Engine (Shared by /turn and /stream)
@@ -204,7 +237,7 @@ async def _execute_turn_logic(
 
     active_session_id = session_id or f"sess_{uuid.uuid4().hex[:10]}"
     norm_hosp = (hospital_type or "allopathy").lower().strip()
-    
+
     # 1. Retrieve or initialize session state with persistent Kiosk DB integration
     from app.db.kiosk_db import (
         get_active_kiosk_session,
@@ -221,23 +254,25 @@ async def _execute_turn_logic(
             patient_id=patient_id,
             language=language
         )
+    active_session_id = kiosk_db_session["session_id"]
+    pipeline_session_id.set(active_session_id)
     patient_info = kiosk_db_session.get("patient") if kiosk_db_session else None
 
-    session = get_session(active_session_id)
+    session = copy.deepcopy(get_session(active_session_id))
     if not session:
         stored_prakriti = patient_info.get("prakriti") if patient_info else await _get_stored_prakriti_from_db(patient_id)
         ctx = PatientContext(
             patient_id=patient_info.get("id") if patient_info else patient_id,
-            name=patient_info.get("name", "Rohit Hudlikar") if patient_info else "Rohit Hudlikar",
-            age=patient_info.get("age", 24) if patient_info else 24,
-            gender=patient_info.get("gender", "M") if patient_info else "M",
+            name=patient_info.get("name") if patient_info else None,
+            age=patient_info.get("age") if patient_info else None,
+            gender=patient_info.get("gender") if patient_info else None,
             hospital_type=norm_hosp,
             prakriti_profile=stored_prakriti,
             chief_complaint=chief_complaint_hint,
             language=language
         )
         session = create_session(patient_context=ctx, max_turns=max_turns, session_id=active_session_id)
-        
+
         # Hydrate existing DB messages if session already had dialogue
         if kiosk_db_session and kiosk_db_session.get("messages"):
             session.history = [
@@ -270,6 +305,7 @@ async def _execute_turn_logic(
             session.patient_context.age = patient_info.get("age")
             session.patient_context.gender = patient_info.get("gender")
 
+    session = copy.deepcopy(session)
     session_ready_at = time.perf_counter()
     mark_stage("session_setup_ms", turn_started)
 
@@ -292,46 +328,10 @@ async def _execute_turn_logic(
             logger.warning(f"Could not parse incoming conversation_history: {e}")
 
 
-    # 2. Parse Patient Input (Speech or Text / Touch Choice)
-    patient_native = ""
-    patient_english = ""
-
-    if audio_file is not None and audio_file.filename:
-        audio_bytes = await audio_file.read()
-        if len(audio_bytes) > 0:
-            try:
-                asr_result = await sarvam_asr.transcribe_async(
-                    audio_bytes=audio_bytes,
-                    filename=audio_file.filename or "patient_audio.wav",
-                    language=language,
-                    translate_english=True
-                )
-                patient_native = asr_result.get("transcript", "").strip()
-                patient_english = asr_result.get("english_transcript", patient_native).strip()
-            except Exception as e:
-                logger.error(f"ASR transcription failed: {e}")
-                patient_native = text_response or selected_option_id or "Audio received"
-                patient_english = patient_native
-
-    if not patient_native and text_response:
-        patient_native = text_response.strip()
-        if language != "en":
-            try:
-                patient_english = await sarvam_tts_service.translate_text_async(
-                    patient_native, source_lang=language, target_lang="en"
-                )
-            except Exception:
-                patient_english = patient_native
-        else:
-            patient_english = patient_native
-
-    if not patient_native and selected_option_id:
-        patient_native = selected_option_id
-        patient_english = selected_option_id
-
-    if not patient_native and not session.history:
-        patient_native = "नमस्ते" if language == "hi" else "Hello"
-        patient_english = "Hello"
+    patient_native, patient_english = await _parse_patient_input(
+        await audio_file.read() if audio_file is not None else None,
+        audio_file.filename if audio_file is not None else None,
+        text_response, selected_option_id, language, bool(session.history))
 
     input_ready_at = time.perf_counter()
     mark_stage("input_parse_ms", session_ready_at)
@@ -367,10 +367,10 @@ async def _execute_turn_logic(
             session.patient_context.prakriti_profile = prakriti_res.prakriti_type
             session.phase = "DASHAVIDHA"
             save_session(session)
-            
+
             # Persist to database in background
             asyncio.create_task(_save_prakriti_to_db(patient_id, prakriti_res.prakriti_type))
-            
+
             # Serve Dashavidha Q1
             q_payload = get_dashavidha_question(0, lang=language)
             return {
@@ -413,90 +413,68 @@ async def _execute_turn_logic(
 
     # 4. Handle Dynamic LLM Dialogue (Allopathy or Ayurveda Vikriti)
     # --------------------------------------------------------------------------
-    # Sub-millisecond Emergency Red Flag screening
-    red_flag_alert = scan_text_for_red_flags(patient_english + " " + patient_native)
 
     # Dual-Source Parallel RAG Context Retrieval (A: National Guidelines + B: Patient Past Records)
     rag_context_snippets = []
-    try:
-        # Extract last doctor question to preserve conversational context for RAG
-        last_doctor_question = ""
-        if session.history:
-            for m in reversed(session.history):
-                if m.role == "assistant" and m.content and m.content.strip():
-                    last_doctor_question = m.content.strip()
-                    break
+    # Extract last doctor question to preserve conversational context for RAG
+    last_doctor_question = ""
+    if session.history:
+        for m in reversed(session.history):
+            if m.role == "assistant" and m.content and m.content.strip():
+                last_doctor_question = m.content.strip()
+                break
 
-        primary_complaint = chief_complaint_hint or session.patient_context.chief_complaint or ""
-        rag_query = build_conversational_rag_query(
-            primary_complaint=primary_complaint,
-            last_doctor_question=last_doctor_question,
-            patient_utterance=patient_english
-        )
-        
-        try:
-            guidelines_results, patient_results = await asyncio.wait_for(
-                retrieve_dual_context_async(
-                    patient_id=patient_id,
-                    query_text=rag_query,
-                    domain=hospital_type if hospital_type in ["ayurveda", "allopathy"] else None,
-                    top_k=5,
-                    similarity_threshold=0.35,
-                ),
-                timeout=0.6
-            )
-        except asyncio.TimeoutError:
-            guidelines_results, patient_results = [], []
+    primary_complaint = chief_complaint_hint or session.patient_context.chief_complaint or ""
+    rag_query = build_conversational_rag_query(
+        primary_complaint=primary_complaint,
+        last_doctor_question=last_doctor_question,
+        patient_utterance=patient_english
+    )
 
-        # 1. Format National Clinical Guidelines & NAMASTE Morbidity Chunks (Collection 1)
-        if isinstance(guidelines_results, list):
-            for g in guidelines_results:
-                title = g.get("title", "")
-                content = g.get("content", "")
-                domain = g.get("domain", "")
-                meta = g.get("metadata", {})
-                namaste_code = meta.get("morbidity_code") or meta.get("namaste_code", "")
-                
-                header = f"[{domain.upper()} GUIDELINE: {title}"
-                if namaste_code:
-                    header += f" | Code: {namaste_code}"
-                header += "]"
-                
-                if content:
-                    clean_content = content[:300].replace("\n", " ").strip()
-                    rag_context_snippets.append(f"{header} {clean_content}")
+    guidelines_results, patient_results = await retrieve_dual_context_async(
+        patient_id=session.patient_context.patient_id,
+        query_text=rag_query,
+        domain=hospital_type if hospital_type in ["ayurveda", "allopathy"] else None,
+        top_k=5,
+        similarity_threshold=0.35,
+    )
 
-        # 2. Format Patient History & Past Encounter Chunks (Collection 2)
-        if isinstance(patient_results, list):
-            for p in patient_results:
-                content = p.get("content", "")
-                category = p.get("category", "medical_record")
-                if content:
-                    clean_snippet = content.split("]\n\n")[-1] if "]\n\n" in content else content
-                    rag_context_snippets.append(f"[PATIENT RECORD ({category.upper()})] {clean_snippet.strip()[:250]}")
+    # 1. Format National Clinical Guidelines & NAMASTE Morbidity Chunks (Collection 1)
+    if isinstance(guidelines_results, list):
+        for g in guidelines_results:
+            title = g.get("title", "")
+            content = g.get("content", "")
+            domain = g.get("domain", "")
+            meta = g.get("metadata", {})
+            namaste_code = meta.get("morbidity_code") or meta.get("namaste_code", "")
 
-        # Accumulate RAG context in session memory across turns
-        for s in rag_context_snippets:
-            if s not in session.accumulated_rag_snippets:
-                session.accumulated_rag_snippets.append(s)
-    except Exception as e:
-        logger.warning(f"Dual-RAG context retrieval exception: {e}")
+            header = f"[{domain.upper()} GUIDELINE: {title}"
+            if namaste_code:
+                header += f" | Code: {namaste_code}"
+            header += "]"
+
+            if content:
+                clean_content = content[:300].replace("\n", " ").strip()
+                rag_context_snippets.append(f"{header} {clean_content}")
+
+    # 2. Format Patient History & Past Encounter Chunks (Collection 2)
+    if isinstance(patient_results, list):
+        for p in patient_results:
+            content = p.get("content", "")
+            category = p.get("category", "medical_record")
+            if content:
+                clean_snippet = content.split("]\n\n")[-1] if "]\n\n" in content else content
+                rag_context_snippets.append(f"[PATIENT RECORD ({category.upper()})] {clean_snippet.strip()[:250]}")
+
+    log_event("rag.context", snippet_count=len(rag_context_snippets), content=rag_context_snippets)
+
+    # Accumulate RAG context in session memory across turns
+    for s in rag_context_snippets:
+        if s not in session.accumulated_rag_snippets:
+            session.accumulated_rag_snippets.append(s)
 
     rag_ready_at = time.perf_counter()
     mark_stage("rag_ms", input_ready_at)
-
-    # 1. Immediately persist patient message to Kiosk SQLite DB
-    if patient_native:
-        try:
-            append_kiosk_message(
-                session_id=active_session_id,
-                role="patient",
-                content_native=patient_native,
-                content_english=patient_english or patient_native,
-                slot_tag=selected_option_id
-            )
-        except Exception as e:
-            logger.warning(f"Could not persist patient message to kiosk DB: {e}")
 
     # Build history list cleanly without duplicate appends
     history_list: List[Dict[str, Any]] = [m.model_dump() for m in session.history]
@@ -512,39 +490,13 @@ async def _execute_turn_logic(
         session.patient_context.chief_complaint = chief_complaint_hint or patient_english
 
     # Call Dialogue Manager
-    if red_flag_alert:
-        turn_result = DialogueTurnResult(
-            should_stop=True,
-            next_question=None,
-            touch_options=[],
-            state=session.clinical_state,
-            clinical_summary=f"CRITICAL MEDICAL EMERGENCY: {red_flag_alert.emergency_message}",
-            closing_message="A critical medical symptom has been detected. Please proceed immediately to the Emergency Room / Triage Desk.",
-            red_flag_alert=red_flag_alert,
-            reasoning="Emergency red-flag screening triggered."
-        )
-    else:
-        turn_result = await get_next_dialogue_turn(
-            patient_context=session.patient_context,
-            conversation_history=history_list,
-            max_turns=max_turns,
-            current_state=session.clinical_state,
-            rag_context_snippets=rag_context_snippets
-        )
-
-        # If completed, generate authoritative Gemini 3.6 Flash clinical intake note
-        if turn_result.should_stop:
-            try:
-                gemini_summary = await generate_gemini_clinical_summary(
-                    patient_context=session.patient_context,
-                    conversation_history=history_list,
-                    accumulated_rag_snippets=session.accumulated_rag_snippets,
-                    socrates_state=turn_result.state
-                )
-                if gemini_summary:
-                    turn_result.clinical_summary = gemini_summary
-            except Exception as summary_err:
-                logger.warning(f"Gemini clinical summary generation exception: {summary_err}")
+    turn_result = await get_next_dialogue_turn(
+        patient_context=session.patient_context,
+        conversation_history=history_list,
+        max_turns=max_turns,
+        current_state=session.clinical_state,
+        rag_context_snippets=session.accumulated_rag_snippets
+    )
 
     llm_ready_at = time.perf_counter()
     mark_stage("llm_ms", rag_ready_at)
@@ -557,8 +509,6 @@ async def _execute_turn_logic(
             session.history.append(ConversationMessage(role="patient", content=patient_english, slot_tag=selected_option_id))
     if turn_result.next_question:
         session.history.append(ConversationMessage(role="assistant", content=turn_result.next_question))
-    save_session(session)
-
     # 2. Localize assistant question and touch options in a single batched Sarvam call
     assistant_text = turn_result.next_question or turn_result.closing_message or ""
     native_assistant_text = assistant_text
@@ -573,15 +523,11 @@ async def _execute_turn_logic(
             items_to_translate.append(opt.get("label", ""))
 
         if items_to_translate:
-            try:
-                translated_items = await sarvam_tts_service.translate_batch_async(
-                    texts=items_to_translate,
-                    source_lang="en",
-                    target_lang=language
-                )
-            except Exception as e:
-                logger.warning(f"Batch translation error: {e}")
-                translated_items = items_to_translate
+            translated_items = await sarvam_tts_service.translate_batch_async(
+                texts=items_to_translate,
+                source_lang="en",
+                target_lang=language
+            )
 
             idx = 0
             if assistant_text:
@@ -609,30 +555,14 @@ async def _execute_turn_logic(
     translation_ready_at = time.perf_counter()
     mark_stage("output_translation_ms", llm_ready_at)
 
-    # Persist assistant message & updated SOCRATES state to Kiosk SQLite DB
-    try:
-        append_kiosk_message(
-            session_id=active_session_id,
-            role="assistant",
-            content_native=native_assistant_text,
-            content_english=assistant_text,
-            slot_tag="question" if turn_result.next_question else "closing",
-            touch_options=list(localized_opts)
-        )
-        update_kiosk_session_state(
-            session_id=active_session_id,
-            socrates_state=turn_result.state,
-            chief_complaint=session.patient_context.chief_complaint,
-            is_completed=turn_result.should_stop,
-            accumulated_rag_snippets=session.accumulated_rag_snippets
-        )
-    except Exception as e:
-        logger.warning(f"Could not persist assistant message to kiosk DB: {e}")
+    audio_b64 = await sarvam_tts_service.synthesize_speech_async(native_assistant_text, language=language)
+    _commit_turn(session, patient_native, patient_english, selected_option_id, turn_result,
+                 native_assistant_text, localized_opts)
 
     # If completed, store summary in RAG in background
     if turn_result.should_stop:
         asyncio.create_task(store_dialogue_summary_in_rag_async(
-            patient_id=patient_id,
+            patient_id=session.patient_context.patient_id,
             session_id=active_session_id,
             clinical_summary=turn_result.clinical_summary or "Intake completed",
             socrates_state=turn_result.state
@@ -648,6 +578,7 @@ async def _execute_turn_logic(
         "patient_utterance": {"native": patient_native, "english": patient_english},
         "dynamic_turn_result": turn_result,
         "native_assistant_text": native_assistant_text,
+        "audio_base64": audio_b64,
         "localized_options": localized_opts,
         "prakriti_result": session.prakriti_result,
         "rag_context_used": rag_context_snippets,
@@ -670,12 +601,9 @@ async def stream_interview_turn(
     max_turns: int = Form(14, description="Max questions limit"),
     chief_complaint_hint: Optional[str] = Form(None, description="Chief complaint hint")
 ):
-    """
-    Ultra-Low Latency Progressive SSE Streaming Endpoint:
-    1. Returns StreamingResponse IMMEDIATELY.
-    2. Emits 'transcription' event as soon as speech is transcribed (~1.5s).
-    3. Emits 'text_chunk' and 'touch_options' as soon as LLM inference finishes (~2.1s).
-    4. Concurrently synthesizes voice and streams 'audio_chunk' in background (~3.0s).
+    """Stream transcription, a validated model answer, localization and speech.
+
+    Service failures produce an error event; done is sent only after persistence.
     """
     audio_bytes = await audio_file.read() if audio_file is not None else None
     audio_filename = audio_file.filename if audio_file is not None else "patient_audio.wav"
@@ -692,16 +620,18 @@ async def stream_interview_turn(
                 patient_id=patient_id,
                 language=language
             )
+        active_session_id = kiosk_db_session["session_id"]
+        pipeline_session_id.set(active_session_id)
         patient_info = kiosk_db_session.get("patient") if kiosk_db_session else None
 
-        session = get_session(active_session_id)
+        session = copy.deepcopy(get_session(active_session_id))
         if not session:
             stored_prakriti = patient_info.get("prakriti") if patient_info else await _get_stored_prakriti_from_db(patient_id)
             ctx = PatientContext(
                 patient_id=patient_info.get("id") if patient_info else patient_id,
-                name=patient_info.get("name", "Rohit Hudlikar") if patient_info else "Rohit Hudlikar",
-                age=patient_info.get("age", 24) if patient_info else 24,
-                gender=patient_info.get("gender", "M") if patient_info else "M",
+                name=patient_info.get("name") if patient_info else None,
+                age=patient_info.get("age") if patient_info else None,
+                gender=patient_info.get("gender") if patient_info else None,
                 hospital_type=norm_hosp,
                 prakriti_profile=stored_prakriti,
                 chief_complaint=chief_complaint_hint,
@@ -735,6 +665,7 @@ async def stream_interview_turn(
                 session.patient_context.age = patient_info.get("age")
                 session.patient_context.gender = patient_info.get("gender")
 
+        session = copy.deepcopy(session)
         if conversation_history and not session.history:
             try:
                 client_history = json.loads(conversation_history)
@@ -751,52 +682,8 @@ async def stream_interview_turn(
             except Exception as e:
                 logger.warning(f"Could not parse incoming conversation_history: {e}")
 
-        # 2. Parse Patient Input
-        patient_native = ""
-        patient_english = ""
-
-        if audio_bytes and len(audio_bytes) > 0:
-            try:
-                asr_result = await sarvam_asr.transcribe_async(
-                    audio_bytes=audio_bytes,
-                    filename=audio_filename,
-                    language=language,
-                    translate_english=True
-                )
-                patient_native = asr_result.get("transcript", "").strip()
-                patient_english = asr_result.get("english_transcript", patient_native).strip()
-            except Exception as e:
-                logger.error(f"ASR transcription failed: {e}")
-                patient_native = text_response or selected_option_id or "Audio received"
-                patient_english = patient_native
-
-        if not patient_native and text_response:
-            patient_native = text_response.strip()
-            if language != "en":
-                try:
-                    patient_english = await sarvam_tts_service.translate_text_async(
-                        patient_native, source_lang=language, target_lang="en"
-                    )
-                except Exception:
-                    patient_english = patient_native
-            else:
-                patient_english = patient_native
-
-        if not patient_native and selected_option_id:
-            patient_native = selected_option_id
-            if language != "en":
-                try:
-                    patient_english = await sarvam_tts_service.translate_text_async(
-                        patient_native, source_lang=language, target_lang="en"
-                    )
-                except Exception:
-                    patient_english = patient_native
-            else:
-                patient_english = selected_option_id
-
-        if not patient_native and not session.history:
-            patient_native = "नमस्ते" if language == "hi" else "Hello"
-            patient_english = "Hello"
+        patient_native, patient_english = await _parse_patient_input(
+            audio_bytes, audio_filename, text_response, selected_option_id, language, bool(session.history))
 
         # PROGRESSIVE STEP 1: Immediately emit transcription event (<1.5s)
         turn_num = len([m for m in session.history if m.role == "patient"]) + 1
@@ -857,77 +744,56 @@ async def stream_interview_turn(
                 save_session(session)
 
         # 4. Handle Dynamic LLM Dialogue
-        red_flag_alert = scan_text_for_red_flags(patient_english + " " + patient_native)
 
         # Dual-Source Parallel RAG Context Retrieval
         rag_context_snippets = []
-        try:
-            # Extract last doctor question to preserve conversational context for RAG
-            last_doctor_question = ""
-            if session.history:
-                for m in reversed(session.history):
-                    if m.role == "assistant" and m.content and m.content.strip():
-                        last_doctor_question = m.content.strip()
-                        break
+        # Extract last doctor question to preserve conversational context for RAG
+        last_doctor_question = ""
+        if session.history:
+            for m in reversed(session.history):
+                if m.role == "assistant" and m.content and m.content.strip():
+                    last_doctor_question = m.content.strip()
+                    break
 
-            primary_complaint = chief_complaint_hint or session.patient_context.chief_complaint or ""
-            rag_query = build_conversational_rag_query(
-                primary_complaint=primary_complaint,
-                last_doctor_question=last_doctor_question,
-                patient_utterance=patient_english
-            )
-            
-            try:
-                guidelines_results, patient_results = await asyncio.wait_for(
-                    retrieve_dual_context_async(
-                        patient_id=patient_id,
-                        query_text=rag_query,
-                        domain=hospital_type if hospital_type in ["ayurveda", "allopathy"] else None,
-                        top_k=5,
-                        similarity_threshold=0.35,
-                    ),
-                    timeout=0.6
-                )
-            except asyncio.TimeoutError:
-                guidelines_results, patient_results = [], []
+        primary_complaint = chief_complaint_hint or session.patient_context.chief_complaint or ""
+        rag_query = build_conversational_rag_query(
+            primary_complaint=primary_complaint,
+            last_doctor_question=last_doctor_question,
+            patient_utterance=patient_english
+        )
 
-            if isinstance(guidelines_results, list):
-                for g in guidelines_results:
-                    title, content = g.get("title", ""), g.get("content", "")
-                    domain = g.get("domain", "")
-                    meta = g.get("metadata", {})
-                    namaste_code = meta.get("morbidity_code") or meta.get("namaste_code", "")
-                    header = f"[{domain.upper()} GUIDELINE: {title}" + (f" | Code: {namaste_code}]" if namaste_code else "]")
-                    if content:
-                        rag_context_snippets.append(f"{header} {content[:300].replace(chr(10), ' ').strip()}")
+        guidelines_results, patient_results = await retrieve_dual_context_async(
+            patient_id=session.patient_context.patient_id,
+            query_text=rag_query,
+            domain=hospital_type if hospital_type in ["ayurveda", "allopathy"] else None,
+            top_k=5,
+            similarity_threshold=0.35,
+        )
 
-            if isinstance(patient_results, list):
-                for p in patient_results:
-                    content = p.get("content", "")
-                    category = p.get("category", "medical_record")
-                    if content:
-                        clean_snippet = content.split("]\n\n")[-1] if "]\n\n" in content else content
-                        rag_context_snippets.append(f"[PATIENT RECORD ({category.upper()})] {clean_snippet.strip()[:250]}")
+        if isinstance(guidelines_results, list):
+            for g in guidelines_results:
+                title, content = g.get("title", ""), g.get("content", "")
+                domain = g.get("domain", "")
+                meta = g.get("metadata", {})
+                namaste_code = meta.get("morbidity_code") or meta.get("namaste_code", "")
+                header = f"[{domain.upper()} GUIDELINE: {title}" + (f" | Code: {namaste_code}]" if namaste_code else "]")
+                if content:
+                    rag_context_snippets.append(f"{header} {content[:300].replace(chr(10), ' ').strip()}")
 
-            # Accumulate RAG context in session memory across turns
-            for s in rag_context_snippets:
-                if s not in session.accumulated_rag_snippets:
-                    session.accumulated_rag_snippets.append(s)
-        except Exception as e:
-            logger.warning(f"Dual-RAG context retrieval exception: {e}")
+        if isinstance(patient_results, list):
+            for p in patient_results:
+                content = p.get("content", "")
+                category = p.get("category", "medical_record")
+                if content:
+                    clean_snippet = content.split("]\n\n")[-1] if "]\n\n" in content else content
+                    rag_context_snippets.append(f"[PATIENT RECORD ({category.upper()})] {clean_snippet.strip()[:250]}")
 
-        # Persist patient message to Kiosk SQLite DB
-        if patient_native:
-            try:
-                append_kiosk_message(
-                    session_id=active_session_id,
-                    role="patient",
-                    content_native=patient_native,
-                    content_english=patient_english or patient_native,
-                    slot_tag=selected_option_id
-                )
-            except Exception as e:
-                logger.warning(f"Could not persist patient message to kiosk DB: {e}")
+        log_event("rag.context", snippet_count=len(rag_context_snippets), content=rag_context_snippets)
+
+        # Accumulate RAG context in session memory across turns
+        for s in rag_context_snippets:
+            if s not in session.accumulated_rag_snippets:
+                session.accumulated_rag_snippets.append(s)
 
         history_list = [m.model_dump() for m in session.history]
         if patient_english:
@@ -937,39 +803,13 @@ async def stream_interview_turn(
         if not session.patient_context.chief_complaint:
             session.patient_context.chief_complaint = chief_complaint_hint or patient_english
 
-        if red_flag_alert:
-            turn_result = DialogueTurnResult(
-                should_stop=True,
-                next_question=None,
-                touch_options=[],
-                state=session.clinical_state,
-                clinical_summary=f"CRITICAL MEDICAL EMERGENCY: {red_flag_alert.emergency_message}",
-                closing_message="A critical medical symptom has been detected. Please proceed immediately to the Emergency Room / Triage Desk.",
-                red_flag_alert=red_flag_alert,
-                reasoning="Emergency red-flag screening triggered."
-            )
-        else:
-            turn_result = await get_next_dialogue_turn(
-                patient_context=session.patient_context,
-                conversation_history=history_list,
-                max_turns=max_turns,
-                current_state=session.clinical_state,
-                rag_context_snippets=rag_context_snippets
-            )
-
-            # If completed, generate authoritative Gemini 3.6 Flash clinical intake note
-            if turn_result.should_stop:
-                try:
-                    gemini_summary = await generate_gemini_clinical_summary(
-                        patient_context=session.patient_context,
-                        conversation_history=history_list,
-                        accumulated_rag_snippets=session.accumulated_rag_snippets,
-                        socrates_state=turn_result.state
-                    )
-                    if gemini_summary:
-                        turn_result.clinical_summary = gemini_summary
-                except Exception as summary_err:
-                    logger.warning(f"Gemini clinical summary generation exception: {summary_err}")
+        turn_result = await get_next_dialogue_turn(
+            patient_context=session.patient_context,
+            conversation_history=history_list,
+            max_turns=max_turns,
+            current_state=session.clinical_state,
+            rag_context_snippets=session.accumulated_rag_snippets
+        )
 
         session.clinical_state = turn_result.state
         session.is_completed = turn_result.should_stop
@@ -978,12 +818,11 @@ async def stream_interview_turn(
                 session.history.append(ConversationMessage(role="patient", content=patient_english, slot_tag=selected_option_id))
         if turn_result.next_question:
             session.history.append(ConversationMessage(role="assistant", content=turn_result.next_question))
-        save_session(session)
-
         # PROGRESSIVE STEP 2 & 3: Stream dynamic turn (translates question & options in parallel, emits text+options, then audio)
         res_dict = turn_result.model_dump()
         captured_assistant_text = ""
         captured_options = []
+        done_chunk = None
 
         async for sse_chunk in stream_dynamic_turn_sse(res_dict, language=language):
             try:
@@ -991,46 +830,56 @@ async def stream_interview_turn(
                     if line.startswith("data:"):
                         payload = json.loads(line[5:].strip())
                         evt = payload.get("event")
-                        if evt == "text_chunk":
+                        if evt in {"text_chunk", "localized_text"}:
                             captured_assistant_text = payload.get("text", "")
+                        elif evt == "summary":
+                            captured_assistant_text = payload.get("closing_message", "")
+                        elif evt == "done":
+                            done_chunk = sse_chunk
                         elif evt == "touch_options":
                             captured_options = payload.get("touch_options", [])
             except Exception:
                 pass
-            yield sse_chunk
+            if sse_chunk != done_chunk:
+                yield sse_chunk
 
-        # Persist assistant turn to SQLite DB
-        try:
-            append_kiosk_message(
-                session_id=active_session_id,
-                role="assistant",
-                content_native=captured_assistant_text or turn_result.next_question or "",
-                content_english=turn_result.next_question or turn_result.closing_message or "",
-                slot_tag="question" if turn_result.next_question else "closing",
-                touch_options=captured_options
-            )
-            update_kiosk_session_state(
-                session_id=active_session_id,
-                socrates_state=turn_result.state,
-                chief_complaint=session.patient_context.chief_complaint,
-                is_completed=turn_result.should_stop,
-                accumulated_rag_snippets=session.accumulated_rag_snippets
-            )
-        except Exception as e:
-            logger.warning(f"Could not persist assistant message to kiosk DB: {e}")
+        _commit_turn(session, patient_native, patient_english, selected_option_id, turn_result,
+                     captured_assistant_text or turn_result.next_question or turn_result.closing_message, captured_options)
+        if done_chunk:
+            yield done_chunk
 
         if turn_result.should_stop:
             asyncio.create_task(store_dialogue_summary_in_rag_async(
-                patient_id=patient_id,
+                patient_id=session.patient_context.patient_id,
                 session_id=active_session_id,
                 clinical_summary=turn_result.clinical_summary or "Intake completed",
                 socrates_state=turn_result.state
             ))
 
-    return StreamingResponse(sse_event_generator(), media_type="text/event-stream")
+    async def guarded_stream():
+        started = time.perf_counter()
+        context_token = pipeline_session_id.set(session_id or "")
+        log_event("turn.started", transport="sse")
+        try:
+            async for chunk in sse_event_generator():
+                yield chunk
+            log_event("turn.completed", elapsed_ms=round((time.perf_counter()-started)*1000, 1))
+        except PipelineError as exc:
+            log_event("turn.failed", level=logging.ERROR, **{k: v for k, v in exc.public().items() if k != "request_id"})
+            yield await format_sse_event("error", exc.public())
+        except Exception as exc:
+            log_event("turn.failed", level=logging.ERROR, stage="internal", code="internal_error", exception_type=type(exc).__name__)
+            yield await format_sse_event("error", {"stage": "internal", "code": "internal_error",
+                "message": "This interview turn could not be completed. Please contact the operator.",
+                "retryable": False, "request_id": request_id.get()})
+        finally:
+            pipeline_session_id.reset(context_token)
+
+    return StreamingResponse(guarded_stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 # ------------------------------------------------------------------------------
-# 2. Standard JSON Fallback Route (POST /turn)
+# 2. Standard JSON Route (POST /turn)
 # ------------------------------------------------------------------------------
 @router.post("/turn", response_model=InterviewTurnResponse)
 async def process_interview_turn(
@@ -1057,7 +906,7 @@ async def process_interview_turn(
     phase = turn_data.get("phase", "DYNAMIC")
     turn_number = turn_data.get("turn_number", 1)
     patient_utt = turn_data.get("patient_utterance", {})
-    
+
     # Handle Static MCQ Response
     if "static_question" in turn_data:
         sq = turn_data["static_question"]
@@ -1069,7 +918,7 @@ async def process_interview_turn(
             active_session_id,
             {"static_tts_ms": round((time.perf_counter() - tts_started) * 1000, 1)},
         )
-        
+
         touch_opts = [
             TouchOptionResponse(
                 id=opt.get("id"),
@@ -1080,7 +929,7 @@ async def process_interview_turn(
             )
             for opt in sq.get("options", [])
         ]
-        
+
         return InterviewTurnResponse(
             session_id=active_session_id,
             turn_number=turn_number,
@@ -1100,16 +949,7 @@ async def process_interview_turn(
     turn_res: DialogueTurnResult = turn_data.get("dynamic_turn_result")
     next_q_en = turn_res.next_question
     next_q_native = turn_data.get("native_assistant_text") or next_q_en
-    audio_b64 = None
-
-    if next_q_native:
-        tts_started = time.perf_counter()
-        audio_b64 = await sarvam_tts_service.synthesize_speech_async(next_q_native, language=language)
-        logger.info(
-            "interview_turn_tts session=%s tts_ms=%.1f",
-            active_session_id,
-            (time.perf_counter() - tts_started) * 1000,
-        )
+    audio_b64 = turn_data.get("audio_base64")
 
     # Touch options response (using clinically localized options)
     touch_options_resp: List[TouchOptionResponse] = []

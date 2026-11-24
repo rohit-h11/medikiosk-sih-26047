@@ -91,7 +91,6 @@ class PreprocessConfig:
 @dataclass
 class VisionLLMConfig:
     """Settings for the Multimodal Vision LLM Clinical Extraction engine."""
-    provider: str = "gemini"            # "gemini" | "openai" | "mock"
     model_name: str = "gemini-3.6-flash"
     temperature: float = 0.1            # low temperature for factual medical extraction
     max_output_tokens: int = 16384      # generous token limit to accommodate thinking + structured clinical JSON

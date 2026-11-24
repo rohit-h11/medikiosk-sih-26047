@@ -20,7 +20,7 @@ Indian OPDs handle 4,000–10,000 patients daily with only 2–5 minutes availab
 
 ## 🌟 Key Features & Capabilities
 
-- 🗣️ **Multilingual Voice Intake Engine:** Powered by **Sarvam AI Saaras v2** (ASR with automatic Language Identification), **Mayura v1** (bidirectional translation), and **Bulbul v2** (regional voice synthesis) with English reasoning core.
+- 🗣️ **Multilingual Voice Intake Engine:** Powered by **Sarvam AI Saaras v3** (ASR with automatic Language Identification), **Mayura v1** (bidirectional translation), and **Bulbul v3** (regional voice synthesis) with English reasoning core.
 - 🩺 **Doctor-Grade Allopathic Intake:** Full **SOCRATES** framework with hypothesis-driven Bayesian life-threat screening, strict single-question constraint (< 25 words, 1 `?`), spontaneous multi-slot extraction (never re-asks volunteered info), and attending physician SOAP summaries.
 - 🌿 **AYUSH-Native Dual Dialogue Engine:** Features a 12-question **CCRAS Prakriti Assessment** with permanent Supabase storage, 3-question **Dashavidha** functional evaluation, dynamic **Vikriti / Rogi-Roga Pariksha**, and provisional **NAMASTE** morbidity coding (`SM39`).
 - 📄 **Document Digitization & Structured Extraction:** Google Cloud Vision OCR extraction of handwritten/typed prescriptions, lab reports, and discharge summaries with automated abnormal lab value detection.
@@ -162,6 +162,35 @@ pip install -r requirements.txt
 
 ## 💻 Frontend Setup Guide (React)
 
+## 🔍 Dependency Health Check
+
+Use the operational health-check script to verify the local databases, local
+app endpoints, and configured external providers. It retries transient failures
+up to four total attempts and reports attempts, retries, HTTP status, and
+response time. API keys are loaded from `backend/.env` and are never printed.
+
+From the repository root:
+
+```bash
+python scripts/health_check.py
+```
+
+Useful options:
+
+```bash
+python scripts/health_check.py --retries 4 --timeout 15
+python scripts/health_check.py --no-app       # skip backend/frontend URLs
+python scripts/health_check.py --no-local     # skip local SQLite/app checks
+python scripts/health_check.py --json         # machine-readable output
+```
+
+The checker covers Supabase for patient data and retrieval, Gemini for interview
+dialogue and cloud document extraction, Sarvam for speech and translation, and
+the local SQLite, backend, and frontend checks. Gemini checks look up the two model
+IDs without generating content. Sarvam is checked through text translation.
+A provider without credentials is shown as `SKIPPED`. A failed check returns a
+nonzero exit code. Sarvam HTTP 402 means its organization credit balance is exhausted.
+
 The MediKiosk frontend is structured as a modular React application designed for high-contrast kiosk touchscreens and doctor dashboards.
 
 ### 1. Setup & Install Dependencies
@@ -199,10 +228,19 @@ npm run dev
 ```
 *(Or on Windows PowerShell: `.\scripts\dev.ps1` or double-click `dev.bat`)*
 
-This concurrently starts:
-* **FastAPI Backend (Port 8000):** [http://localhost:8000/docs](http://localhost:8000/docs) (Cyan logs)
-* **React Frontend (Port 5173 / 3000):** [http://localhost:5173](http://localhost:5173) (Magenta logs)
-* Press `Ctrl + C` once to stop both servers simultaneously.
+FastAPI starts serving on port 8000 after the required services pass their
+startup checks and the retrieval model loads. The React frontend then starts
+on port 3000. Press `Ctrl + C` to stop both servers.
+
+The required external APIs are Supabase for auth, patient data, document storage,
+and pgvector, Gemini for dialogue and OCR, and Sarvam for speech and translation.
+The startup probes use synthetic text, audio, and an image. They use Gemini quota
+and a small amount of Sarvam credits. The embedding model runs locally and may
+download from Hugging Face the first time it loads.
+
+If startup stops, read the backend terminal for the failed service and reason.
+Supabase needs the configured document bucket and both retrieval RPCs. Gemini
+needs access to both configured model IDs. Sarvam needs an active credit balance.
 
 ---
 
@@ -213,7 +251,7 @@ If you prefer dedicated terminal windows:
 ```powershell
 cd backend
 .\venv\Scripts\activate
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --port 8000
 ```
 - **Backend API:** [http://localhost:8000](http://localhost:8000)
 - **Interactive Swagger UI:** [http://localhost:8000/docs](http://localhost:8000/docs)
@@ -221,9 +259,7 @@ uvicorn app.main:app --reload --port 8000
 
 #### 2️⃣ Terminal 2: Frontend
 ```powershell
-cd frontend
-npm install
-npm run dev
+npm run dev:frontend:ready
 ```
 - **Frontend Kiosk UI:** [http://localhost:5173](http://localhost:5173)
 
@@ -236,9 +272,9 @@ npm run dev
    * *Example:* *"मुझे 2 दिन से पेट में बहुत तेज जलन और दर्द है"*
 4. **Release the button**:
    * Client-side Web Audio DSP removes fan noise & AC rumble.
-   * **Sarvam AI (Saaras ASR)** transcribes it into English.
+   * **Sarvam AI** transcribes the recording and translates the transcript to English when needed.
    * **Supabase pgvector** retrieves prior medical records for that patient.
-   * **Groq Llama-3.3-70b (SOCRATES Engine)** evaluates the clinical turn.
+   * **Gemini 3.6 Flash** generates the interview response and structured clinical state.
    * **Sarvam Bulbul:v3 TTS** synthesizes and **speaks the next question back to you out loud**!
    * 4 dynamic touch options appear on screen for one-tap answering.
 5. Tap an option or speak again to continue the intake until the final clinical summary is generated!

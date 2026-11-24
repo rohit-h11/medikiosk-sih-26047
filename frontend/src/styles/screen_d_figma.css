@@ -1,7 +1,5 @@
 /* Exact 1:1 Pixel-Accurate Figma Styles for Screen D QR (Zero-Scroll Laptop/Kiosk Viewport) */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
-
 .figma-screen-d {
   width: 100vw;
   height: 100vh;

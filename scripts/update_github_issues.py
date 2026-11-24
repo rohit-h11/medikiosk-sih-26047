@@ -102,7 +102,7 @@ Build a Push-to-Talk browser audio capture module sending recorded audio utteran
   - Export recorded WebM/WAV audio blob on button release/stop and send via `POST /api/v1/ai/transcribe-speech`.
 - **Backend Audio Endpoint**:
   - FastAPI HTTP endpoint accepting audio file uploads per utterance.
-  - Pass audio buffer to IndicConformer / IndicWhisper / Groq Whisper inference worker.
+  - Pass the audio buffer to the Sarvam speech recognition client.
   - Return transcribed text payload back to the client.
 
 ### ✅ Acceptance Criteria

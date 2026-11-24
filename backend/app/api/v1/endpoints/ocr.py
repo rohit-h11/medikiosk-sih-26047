@@ -14,6 +14,7 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status, Ba
 from pydantic import BaseModel, Field
 
 from app.db import get_supabase_client
+from app.core.document_storage import DEFAULT_BUCKET
 from app.ai.ocr import (
     extract_document_data,
     generate_thumbnail_webp,
@@ -257,7 +258,7 @@ async def process_document(
                     "patient_id": patient_id,
                     "session_id": session_id,
                     "document_type": resolved_doc_type,
-                    "storage_bucket": "patient-medical-records",
+                    "storage_bucket": DEFAULT_BUCKET,
                     "file_path_processed": master_path,
                     "file_path_thumbnail": thumb_path,
                     "mime_type": "image/webp",
@@ -291,7 +292,7 @@ async def process_document(
         ):
             if sb:
                 try:
-                    storage = sb.storage.from_("patient-medical-records")
+                    storage = sb.storage.from_(DEFAULT_BUCKET)
                     storage.upload(m_path, m_bytes, {"content-type": "image/webp"})
                     storage.upload(t_path, t_bytes, {"content-type": "image/webp"})
                     logger.info(f"Uploaded cropped master & thumbnail to Supabase storage for doc {d_id}")
@@ -300,12 +301,12 @@ async def process_document(
 
             try:
                 # Ingest findings into patient_structured_vectors via RAG pipeline
-                await ingest_ocr_payload_async(
+                inserted_count = await ingest_ocr_payload_async(
                     payload=ext_res,
                     patient_id_override=p_id,
                     document_id=d_id
                 )
-                logger.info(f"Ingested RAG vector chunks for doc {d_id}")
+                logger.info("Saved %s useful RAG chunks for doc %s", inserted_count, d_id)
             except Exception as rag_err:
                 logger.warning(f"Background RAG ingestion note for {d_id}: {rag_err}")
 

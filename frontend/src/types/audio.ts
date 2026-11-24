@@ -11,7 +11,7 @@ export type PushToTalkState =
   | 'error';
 
 export interface AudioProcessingConfig {
-  /** Target sample rate for ASR (default 16000 Hz for Whisper / Bhashini / Sarvam) */
+  /** Target sample rate for ASR (default 16000 Hz) */
   targetSampleRate?: number;
   /** Whether to enable browser native noise suppression (default true) */
   noiseSuppression?: boolean;

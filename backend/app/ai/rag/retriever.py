@@ -2,8 +2,12 @@
 import asyncio
 import logging
 import threading
+from app.ai.rag.history_quality import has_value, history_id, validate_embedding
 from typing import List, Dict, Any, Optional
 from app.db import get_supabase_client
+from app.config import settings
+from app.core.pipeline import PipelineError, log_event
+import time
 try:
     from app.ai.rag.utils import normalize_clinical_date
 except ImportError:
@@ -26,6 +30,7 @@ def mark_supabase_offline(reason: str = ""):
 # Global singleton for SentenceTransformer embedding model
 _embedding_model = None
 _embedding_model_lock = threading.Lock()
+EMBEDDING_MODEL_NAME = "BAAI/bge-small-en-v1.5"
 
 def get_embedding_model():
     """Loads and caches the BAAI/bge-small-en-v1.5 model (384 dimensions)."""
@@ -35,10 +40,14 @@ def get_embedding_model():
             if _embedding_model is None:
                 try:
                     from sentence_transformers import SentenceTransformer
-                    logger.info("Loading BAAI/bge-small-en-v1.5 model...")
-                    _embedding_model = SentenceTransformer("BAAI/bge-small-en-v1.5")
+
+                    try:
+                        _embedding_model = SentenceTransformer(EMBEDDING_MODEL_NAME, local_files_only=True)
+                    except OSError:
+                        logger.info("Retrieval model is unavailable locally. Downloading %s.", EMBEDDING_MODEL_NAME)
+                        _embedding_model = SentenceTransformer(EMBEDDING_MODEL_NAME)
                 except Exception as e:
-                    logger.warning(f"Could not load sentence-transformers: {e}. Vector RAG fallback enabled.")
+                    logger.warning("Could not load retrieval model: %s", e)
                     _embedding_model = None
     return _embedding_model
 
@@ -156,38 +165,77 @@ async def retrieve_dual_context_async(
     top_k: int = 5,
     similarity_threshold: float = 0.35,
 ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Retrieve both RAG collections while encoding the query only once."""
-    shared_embedding: Optional[List[float]] = None
-    try:
-        model = await asyncio.to_thread(get_embedding_model)
-        if model is not None:
-            shared_embedding = await generate_embedding_async(query_text)
-    except Exception as exc:
-        logger.warning(f"Shared RAG embedding failed; retrievers will fall back independently: {exc}")
+    """Strict interview retrieval: both sources succeed or the turn reports an error.
 
-    guidelines_task = retrieve_clinical_guidelines_async(
-        query_text=query_text,
-        top_k=top_k,
-        similarity_threshold=similarity_threshold,
-        domain=domain,
-        precomputed_embedding=shared_embedding,
-    )
-    patient_task = retrieve_patient_history_async(
-        patient_id=patient_id,
-        query_text=query_text,
-        top_k=top_k,
-        similarity_threshold=similarity_threshold,
-        precomputed_embedding=shared_embedding,
-    )
-    guidelines_results, patient_results = await asyncio.gather(
-        guidelines_task,
-        patient_task,
-        return_exceptions=True,
-    )
-    return (
-        guidelines_results if isinstance(guidelines_results, list) else [],
-        patient_results if isinstance(patient_results, list) else [],
-    )
+    A successful empty result is valid. DNS, missing RPCs, timeouts and embedding
+    failures are never converted to empty results or chronological substitutes.
+    """
+    started = time.perf_counter()
+    log_event("rag.started", patient_id=patient_id, domain=domain, top_k=top_k,
+              similarity_threshold=similarity_threshold, content={"query": query_text})
+
+    async def retrieve():
+        if _embedding_model is None and _embedding_model_lock.locked():
+            raise PipelineError("rag", "embedding_initializing",
+                                "Record search is still initializing. Please try again shortly.",
+                                status_code=503, retryable=True)
+        model = await asyncio.to_thread(get_embedding_model)
+        if model is None:
+            raise PipelineError("rag", "embedding_unavailable", "The record search model could not be loaded.", status_code=503)
+        vector = await asyncio.to_thread(model.encode, query_text, normalize_embeddings=True, show_progress_bar=False)
+        vector = vector.tolist()
+        supabase = get_supabase_client()
+
+        async def source(collection, rpc, params):
+            result = await asyncio.to_thread(lambda: supabase.rpc(rpc, params).execute())
+            rows = result.data
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise PipelineError("rag", "invalid_response", "Record search returned an invalid result.")
+            log_event("rag.source", source=collection, count=len(rows),
+                      matches=[{k: row.get(k) for k in ("id", "similarity", "category", "domain")} for row in rows],
+                      content=rows)
+            return rows
+
+        shared = {"p_query_embedding": vector, "p_top_k": top_k, "p_similarity_threshold": similarity_threshold}
+        async def guideline_sources():
+            # Filter before top-k, so code cards cannot crowd out guideline evidence.
+            groups = await asyncio.gather(*[
+                source("guidelines", "match_clinical_guidelines", {
+                    **shared, "p_domain": domain, "p_category": category, "p_urgency_level": None})
+                for category in ("treatment_protocol", "diagnostic_criteria")
+            ])
+            rows = {row["id"]: row for group in groups for row in group
+                    if row.get("category") != "morbidity_code"}
+            return sorted(rows.values(), key=lambda r: r.get("similarity", 0), reverse=True)[:top_k]
+
+        results = await asyncio.gather(
+            guideline_sources(),
+            source("patient_history", "match_patient_history", {
+                **shared, "p_patient_id": patient_id, "p_category": None, "p_use_recency": True}),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, Exception):
+                raise result
+        return tuple(results)
+
+    try:
+        results = await asyncio.wait_for(retrieve(), timeout=settings.RAG_TIMEOUT_SECONDS)
+    except PipelineError:
+        raise
+    except asyncio.TimeoutError:
+        log_event("rag.failed", level=logging.ERROR, code="timeout", timeout_seconds=settings.RAG_TIMEOUT_SECONDS)
+        raise PipelineError("rag", "timeout", "Record search timed out. Please try again.", status_code=504, retryable=True) from None
+    except Exception as exc:
+        detail = str(exc).lower()
+        code = "dns_failed" if "getaddrinfo" in detail or "11001" in detail else "retrieval_failed"
+        log_event("rag.failed", level=logging.ERROR, code=code, exception_type=type(exc).__name__,
+                  database_code=getattr(exc, "code", None))
+        raise PipelineError("rag", code, "Patient records and guidelines could not be retrieved. Ask the operator to check the database connection and search functions.", status_code=503, retryable=True) from None
+    log_event("rag.completed", elapsed_ms=round((time.perf_counter()-started)*1000, 1),
+              guidelines_count=len(results[0]), patient_history_count=len(results[1]))
+    return results
+
 
 async def store_dialogue_summary_in_rag_async(
     patient_id: str,
@@ -200,7 +248,8 @@ async def store_dialogue_summary_in_rag_async(
     Embeds and stores a completed clinical interview transcript into patient_structured_vectors
     for future visits and doctor Q&A RAG.
     """
-    if not patient_id or not clinical_summary:
+    if not patient_id or not session_id or not has_value(clinical_summary):
+        logger.info("Skipped empty interview summary")
         return False
 
     try:
@@ -212,8 +261,10 @@ async def store_dialogue_summary_in_rag_async(
         full_content = header + clinical_summary.strip()
 
         embedding = await generate_embedding_async(full_content)
+        validate_embedding(embedding)
 
         row = {
+            "id": history_id(patient_id, "interview", session_id, "summary"),
             "patient_id": patient_id,
             "document_id": session_id,
             "category": "clinical_interview",
@@ -227,7 +278,7 @@ async def store_dialogue_summary_in_rag_async(
             "embedding": embedding
         }
 
-        supabase.table("patient_structured_vectors").insert(row).execute()
+        await asyncio.to_thread(lambda: supabase.table("patient_structured_vectors").upsert(row, on_conflict="id").execute())
         logger.info(f"Stored completed interview summary in RAG vector store for patient {patient_id}")
         return True
     except Exception as e:

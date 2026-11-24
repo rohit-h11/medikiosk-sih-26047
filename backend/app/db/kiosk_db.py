@@ -285,6 +285,29 @@ def append_kiosk_message(
 
     return msg_id
 
+def commit_kiosk_turn(session_id: str, messages: List[Dict[str, Any]], state: Dict[str, Any],
+                      chief_complaint: Optional[str], is_completed: bool, rag_snippets: List[str]) -> None:
+    """Commit a successful turn together, so failed provider calls leave no partial dialogue."""
+    now = _utc_now_iso()
+    with get_db_connection() as conn:
+        if not conn.execute("SELECT 1 FROM kiosk_sessions WHERE session_id = ?", (session_id,)).fetchone():
+            raise ValueError("Kiosk session no longer exists")
+        count = conn.execute("SELECT COUNT(*) FROM dialogue_messages WHERE session_id = ?", (session_id,)).fetchone()[0]
+        for message in messages:
+            count += 1
+            conn.execute("""
+                INSERT INTO dialogue_messages (id, session_id, turn_number, role, content_native,
+                    content_english, slot_tag, touch_options, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (f"msg_{uuid.uuid4().hex[:12]}", session_id, count, message["role"], message["native"],
+                  message["english"], message.get("slot_tag"), json.dumps(message.get("touch_options", [])), now))
+        conn.execute("""
+            UPDATE kiosk_sessions SET socrates_state = ?, chief_complaint = ?, rag_snippets = ?,
+                status = ?, turn_count = ?, updated_at = ? WHERE session_id = ?
+        """, (json.dumps(state), chief_complaint, json.dumps(rag_snippets),
+              "COMPLETED" if is_completed else "ACTIVE", count, now, session_id))
+
+
 def update_kiosk_session_state(
     session_id: str,
     socrates_state: Optional[Dict[str, Any]] = None,

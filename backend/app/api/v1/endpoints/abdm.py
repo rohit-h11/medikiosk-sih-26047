@@ -41,7 +41,7 @@ async def check_consent_status(
     }
 
 import logging
-from app.db import get_supabase_client
+from app.db import SUPABASE_URL, get_supabase_client
 
 logger = logging.getLogger("medikiosk.abdm")
 
@@ -89,7 +89,7 @@ async def generate_abdm_otp(payload: dict):
 
 def _get_patient_photo_url(patient_record: dict) -> str:
     """Helper to get public Supabase Storage photo URL or default."""
-    base_storage_url = "https://ijnostquvznatsiwqdej.supabase.co/storage/v1/object/public/patient-photos/profiles"
+    base_storage_url = f"{SUPABASE_URL.rstrip('/')}/storage/v1/object/public/patient-photos/profiles"
     if not patient_record:
         return f"{base_storage_url}/mohan_kumar.jpg"
     
@@ -154,7 +154,7 @@ async def verify_abdm_otp(payload: dict):
             "patient": patient_data
         }
 
-    default_photo = "https://ijnostquvznatsiwqdej.supabase.co/storage/v1/object/public/patient-photos/profiles/rohit_hudlikar.jpg"
+    default_photo = _get_patient_photo_url({"name": "Rohit Hudlikar"})
     fallback_patient = {
         "id": f"PAT-{uuid.uuid4().hex[:6].upper()}",
         "abha_number": raw_ident or "91-8824-3942-1092",

@@ -9,10 +9,12 @@ Provides 3 endpoints for the QR-based mobile upload flow:
 
 import uuid
 import time
-import asyncio
+import logging
 from typing import Optional
-from fastapi import APIRouter, UploadFile, File, HTTPException, Form, BackgroundTasks
+from fastapi import APIRouter, UploadFile, File, HTTPException, Form, Request
 from fastapi.responses import JSONResponse
+from app.db import get_supabase_client
+from app.core.kiosk_auth import require_kiosk_session
 
 import socket
 
@@ -24,6 +26,7 @@ _SESSION_TTL_SECONDS = 15 * 60
 _sessions: dict[str, dict] = {}
 
 router = APIRouter(prefix="/mobile-upload", tags=["mobile-upload"])
+logger = logging.getLogger("medikiosk.api.mobile_upload")
 
 @router.get("/ip")
 async def get_local_ip():
@@ -49,16 +52,31 @@ def _cleanup_expired():
 # 1. Create Session
 # ---------------------------------------------------------------------------
 @router.post("/session")
-async def create_session(patient_id: Optional[str] = Form(None)):
+async def create_upload_link(request: Request, patient_id: Optional[str] = Form(None)):
+    owner = require_kiosk_session(request)["patient"]["id"]
+    if patient_id is not None and patient_id != owner:
+        raise HTTPException(status_code=403, detail="This upload must belong to the signed-in patient.")
+    return await create_session(owner)
+
+
+async def create_session(patient_id: Optional[str]):
     """
     Kiosk calls this to get a fresh session_id.
     Returns {session_id, expires_in_seconds}.
     """
     _cleanup_expired()
+    if not patient_id or not patient_id.strip():
+        raise HTTPException(status_code=422, detail="A patient must be selected before creating a mobile upload link.")
+    try:
+        patient = get_supabase_client().table("patients").select("id").eq("id", patient_id).limit(1).execute()
+    except Exception:
+        raise HTTPException(status_code=503, detail="Patient records are temporarily unavailable.") from None
+    if not patient.data:
+        raise HTTPException(status_code=404, detail="This patient is not registered for document uploads.")
     session_id = str(uuid.uuid4())
     _sessions[session_id] = {
         "created_at": time.time(),
-        "status": "pending",   # pending | processing | complete | error
+        "status": "pending",   # pending | processing | complete
         "patient_id": patient_id,
         "result": None,
         "error": None,
@@ -73,8 +91,9 @@ async def create_session(patient_id: Optional[str] = Form(None)):
 async def get_session(session_id: str):
     """
     Returns the current session status + result when available.
-    Status flow:  pending → processing → complete | error
+    A failed upload returns to pending so the patient can retry.
     """
+    _cleanup_expired()
     session = _sessions.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found or expired")
@@ -93,28 +112,31 @@ async def get_session(session_id: str):
 @router.post("/session/{session_id}/file")
 async def upload_file_for_session(
     session_id: str,
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    patient_id: Optional[str] = Form(None),
 ):
     """
     Mobile page calls this with the selected/photographed document.
     Runs the same OCR pipeline as the kiosk camera capture, then stores result.
     """
+    _cleanup_expired()
     session = _sessions.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found or expired")
-    if session["status"] not in ("pending",):
+    if session["status"] != "pending":
         raise HTTPException(status_code=409, detail=f"Session is already {session['status']}")
+
+    if file.content_type == "application/pdf" or (file.filename or "").lower().endswith(".pdf"):
+        raise HTTPException(status_code=415, detail="PDF upload is not supported yet. Please select a clear photo of the report.")
 
     # Mark as processing immediately so mobile shows spinner
     session["status"] = "processing"
+    session["error"] = None
 
     try:
         # Unified OCR Pipeline (Deduplication, WebP Conversion, Storage, pgvector)
         from app.api.v1.endpoints.ocr import process_document
         
-        pid = patient_id or session.get("patient_id")
+        pid = session["patient_id"]
 
         # Ensure file cursor is at the beginning before passing it along
         await file.seek(0)
@@ -123,7 +145,6 @@ async def upload_file_for_session(
         # Note: session_id=None because mobile upload sessions are NOT dialogue sessions
         # and the DB has a FK constraint on dialogue_sessions(id)
         process_response = await process_document(
-            background_tasks=background_tasks,
             file=file,
             patient_id=pid,
             session_id=None,
@@ -131,11 +152,24 @@ async def upload_file_for_session(
             bypass_duplicate_check=False
         )
 
-        session["status"] = "complete" if process_response.status == "completed" else process_response.status
+        if process_response.status != "completed":
+            session["status"] = "pending"
+            session["error"] = process_response.message
+            return JSONResponse(
+                status_code=422,
+                content={"status": process_response.status, "detail": process_response.message},
+            )
+
+        session["status"] = "complete"
         session["result"] = process_response.model_dump()
         return {"status": session["status"], "message": process_response.message}
 
-    except Exception as exc:
-        session["status"] = "error"
-        session["error"] = str(exc)
-        raise HTTPException(status_code=500, detail=f"OCR processing failed: {exc}")
+    except HTTPException as exc:
+        session["status"] = "pending"
+        session["error"] = exc.detail
+        raise
+    except Exception:
+        logger.exception("Mobile document processing failed for session %s", session_id)
+        session["status"] = "pending"
+        session["error"] = "Document processing failed. Please retry the upload."
+        raise HTTPException(status_code=502, detail=session["error"]) from None

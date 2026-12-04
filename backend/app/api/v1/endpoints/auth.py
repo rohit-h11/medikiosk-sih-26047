@@ -1,17 +1,11 @@
-import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.db import get_supabase_client
 from app.api.deps import get_current_user
-from app.core.security import create_patient_session_token
 from app.schemas.auth import (
     UserRegister,
     UserLogin,
     TokenResponse,
     UserProfile,
-    ABHARequestOTP,
-    ABHARequestOTPResponse,
-    ABHAVerifyOTP,
-    ABHASessionResponse
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -131,54 +125,3 @@ async def get_my_profile(current_user: UserProfile = Depends(get_current_user)):
     """
     return current_user
 
-# --- ABDM / ABHA Patient Kiosk Auth Endpoints ---
-
-@router.post("/abha/request-otp", response_model=ABHARequestOTPResponse)
-async def request_abha_otp(payload: ABHARequestOTP):
-    """
-    Initiates ABHA authentication for Patient Kiosk intake via OTP.
-    (Integrates with ABDM Sandbox API with robust mock fallback).
-    """
-    # Generate transaction ID for OTP session tracking
-    txn_id = f"ABDM-TXN-{uuid.uuid4().hex[:10].upper()}"
-    return ABHARequestOTPResponse(
-        txn_id=txn_id,
-        message=f"OTP sent successfully to registered mobile linked with ABHA/Mobile {payload.abha_number}"
-    )
-
-@router.post("/abha/verify-otp", response_model=ABHASessionResponse)
-async def verify_abha_otp(payload: ABHAVerifyOTP):
-    """
-    Validates ABHA OTP and generates a Patient Session Token for Kiosk intake.
-    """
-    # Demo/Sandbox validation rule: Accepts any 6-digit OTP (e.g. 123456 or 654321)
-    if len(payload.otp) < 4:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid OTP format. Must be 4-6 digits."
-        )
-        
-    patient_id = f"PAT-{uuid.uuid4().hex[:8].upper()}"
-    mock_abha_number = "91-8824-3942-1092"
-    mock_abha_address = "rahul.sharma@abdm"
-    
-    session_token = create_patient_session_token(data={
-        "patient_id": patient_id,
-        "sub": patient_id,
-        "abha_number": mock_abha_number,
-        "abha_address": mock_abha_address,
-        "name": "Rahul Sharma",
-        "role": "patient"
-    })
-    
-    return ABHASessionResponse(
-        access_token=session_token,
-        token_type="bearer",
-        patient_id=patient_id,
-        abha_number=mock_abha_number,
-        abha_address=mock_abha_address,
-        name="Rahul Sharma",
-        gender="M",
-        date_of_birth="1992-05-14",
-        mobile="+919876543210"
-    )

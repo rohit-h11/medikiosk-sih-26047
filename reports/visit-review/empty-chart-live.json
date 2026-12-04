@@ -1,0 +1,30 @@
+[
+  {
+    "synthetic_patient": "I've had a dry cough for three days and it keeps waking me up. A glass of water helped a little.",
+    "visible": [
+      {
+        "text_chunk": "Do you have fever, shortness of breath, or chest pain?"
+      }
+    ],
+    "model_calls": [
+      {
+        "chart_candidates": 0,
+        "proposed_question": "Do you have fever, shortness of breath, or chest pain?"
+      }
+    ]
+  },
+  {
+    "synthetic_patient": "It mainly happens when I lie down at night. I haven't noticed a fever or trouble breathing.",
+    "visible": [
+      {
+        "text_chunk": "Thanks, that helps. Where exactly do you feel this symptom?"
+      }
+    ],
+    "model_calls": [
+      {
+        "chart_candidates": 0,
+        "proposed_question": "Does anything else seem to trigger the cough or make it worse?"
+      }
+    ]
+  }
+]

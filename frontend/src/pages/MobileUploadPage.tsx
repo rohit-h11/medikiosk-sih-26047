@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Upload, Camera, Loader2, CheckCircle, AlertTriangle, FileImage } from 'lucide-react';
+import { Upload, Camera, CheckCircle, AlertTriangle, FileImage } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
+import { LoadingIndicator } from '@/components/LoadingIndicator';
 
 export const MobileUploadPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -16,11 +17,13 @@ export const MobileUploadPage: React.FC = () => {
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const selectedFile = e.target.files[0];
+      if (preview) URL.revokeObjectURL(preview);
       setFile(selectedFile);
       
       const objectUrl = URL.createObjectURL(selectedFile);
       setPreview(objectUrl);
       setStatus('idle');
+      setErrorMessage('');
     }
   };
 
@@ -39,11 +42,11 @@ export const MobileUploadPage: React.FC = () => {
         body: formData,
       });
 
-      if (!res.ok) {
-        const errorData = await res.json();
-        const detailStr = typeof errorData.detail === 'string' 
-            ? errorData.detail 
-            : JSON.stringify(errorData.detail || 'Upload failed');
+      const data = await res.json();
+      if (!res.ok || data.status !== 'complete') {
+        const detailStr = typeof data.detail === 'string'
+            ? data.detail
+            : data.message || 'The report could not be processed. Please try a clearer photo.';
         throw new Error(detailStr);
       }
 
@@ -99,7 +102,7 @@ export const MobileUploadPage: React.FC = () => {
               </div>
               <input 
                 type="file" 
-                accept="image/*,application/pdf" 
+                accept="image/jpeg,image/png,image/webp"
                 onChange={handleFileSelect} 
                 style={{ display: 'none' }} 
               />
@@ -111,7 +114,7 @@ export const MobileUploadPage: React.FC = () => {
             
             <div style={styles.actionButtons}>
               <button 
-                onClick={() => { setFile(null); setPreview(null); setStatus('idle'); }} 
+                onClick={() => { if (preview) URL.revokeObjectURL(preview); setFile(null); setPreview(null); setStatus('idle'); }}
                 style={styles.retakeBtn}
                 disabled={status === 'uploading'}
               >
@@ -125,20 +128,25 @@ export const MobileUploadPage: React.FC = () => {
               >
                 {status === 'uploading' ? (
                   <>
-                    <Loader2 className="animate-spin" size={20} />
-                    Processing...
+                    <LoadingIndicator className="mobile-upload-loading" label="Uploading and processing…" size="small" variant="spinner" />
                   </>
                 ) : (
                   <>
                     <Upload size={20} />
-                    Upload
+                    {status === 'error' ? 'Retry upload' : 'Upload'}
                   </>
                 )}
               </button>
             </div>
 
+            {status === 'uploading' && (
+              <div className="mobile-upload-progress" role="status" aria-label="Uploading and processing document">
+                <span />
+              </div>
+            )}
+
             {status === 'error' && (
-              <div style={styles.errorBox}>
+              <div style={styles.errorBox} role="alert">
                 <AlertTriangle size={16} style={{ marginRight: '8px' }} />
                 <span>{errorMessage}</span>
               </div>

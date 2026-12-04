@@ -1,0 +1,31 @@
+{
+  "time": "2026-11-02T09:49:17.577274+00:00",
+  "cleared_existing": 23,
+  "checks": [
+    "Empty overview excluded; repeated document and updated session summary produce exactly three useful rows",
+    "Unrelated patient retrieves no synthetic records"
+  ],
+  "backup": "F:\\Coding\\projects\\midiosk SIH hackathon\\reports\\test-history-backup-20261102T094919Z.json",
+  "retrieval": [
+    {
+      "query": "What was the patient's HbA1c and fasting blood glucose result?",
+      "top_category": "lab_reports",
+      "similarity": 0.793272,
+      "top_content": "[Patient: PAT-HISTORY-SMOKE-20261102T094928942346 | Document: Lab Report | Encounter Date: 2026-11-01 | Status: Active]\n\nLaboratory report: HbA1c 8.2 percent; fasting blood glucose 168 mg/dL."
+    },
+    {
+      "query": "What did the left knee X-ray show?",
+      "top_category": "lab_reports",
+      "similarity": 0.768853,
+      "top_content": "[Patient: PAT-HISTORY-SMOKE-20261102T094928942346 | Document: Radiology | Encounter Date: 2026-11-01 | Status: Active]\n\nLeft knee X-ray: mild medial joint space narrowing. No fracture identified."
+    },
+    {
+      "query": "History of migraine headaches with nausea and light sensitivity",
+      "top_category": "clinical_interview",
+      "similarity": 0.792423,
+      "top_content": "[Patient: PAT-HISTORY-SMOKE-20261102T094928942346 | Document: Clinical Intake Interview | Encounter Date: 2026-11-01 | Status: Completed]\n\nPatient reports recurrent migraine headaches with nausea and light sensitivity for three weeks."
+    }
+  ],
+  "synthetic_records_removed": true,
+  "remaining_history_rows": 0
+}

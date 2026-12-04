@@ -253,6 +253,18 @@
   line-height: 1.45;
 }
 
+.figma-chatbot-typing {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  padding: 14px 20px;
+}
+
+.figma-chatbot-typing .mk-loading {
+  color: #475569;
+  font-size: 15px;
+}
+
 /* TTS Speaking Audio Wave Badge */
 .figma-chatbot-speaking-badge {
   display: inline-flex;
@@ -260,12 +272,35 @@
   gap: 8px;
   margin-top: 10px;
   padding: 4px 12px;
-  background-color: #e0f2fe;
-  color: #0369a1;
+  background-color: #f0fdf4;
+  color: #15803d;
   border-radius: 12px;
   font-size: 13px;
   font-weight: 600;
   transition: opacity 0.2s ease;
+}
+
+.figma-chatbot-audio-wave {
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.figma-chatbot-audio-wave i {
+  display: block;
+  width: 3px;
+  height: 5px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: chatbot-audio-wave 650ms ease-in-out infinite alternate;
+}
+
+.figma-chatbot-audio-wave i:nth-child(2) { animation-delay: 140ms; }
+.figma-chatbot-audio-wave i:nth-child(3) { animation-delay: 280ms; }
+
+@keyframes chatbot-audio-wave {
+  to { height: 15px; }
 }
 
 .figma-chatbot-speaking-badge:hover {
@@ -611,4 +646,18 @@
 @keyframes streamBlink {
   0%, 100% { opacity: 0; }
   50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .figma-chatbot-bubble-bot,
+  .figma-chatbot-bubble-patient,
+  .figma-chatbot-mic-label.recording,
+  .figma-chatbot-mic-btn.recording,
+  .figma-chatbot-stream-cursor,
+  .figma-chatbot-audio-wave i {
+    animation: none;
+  }
+
+  .figma-chatbot-stream-cursor { opacity: 1; }
+  .figma-chatbot-audio-wave i { height: 8px; }
 }

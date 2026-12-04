@@ -1,0 +1,52 @@
+[
+  {
+    "first_turn": {
+      "patient_answer": "When I coughed just now, I saw a red mark and couldn't tell if it was blood.",
+      "model_calls": [
+        {
+          "guidelines_received": [],
+          "completed_by_provider": true,
+          "request_returned_by_model": {
+            "topic": "bleeding",
+            "patient_quote": "I saw a red mark and couldn't tell if it was blood",
+            "reason": "Clarifying if the patient is experiencing active hemoptysis is necessary to determine if urgent care is required."
+          }
+        }
+      ],
+      "visible_response": [
+        {
+          "text_chunk": "To clarify, have you coughed up any blood, or are you just unsure if the red mark came from your throat or elsewhere?"
+        }
+      ],
+      "accepted_request": {
+        "topic": "bleeding",
+        "patient_quote": "I saw a red mark and couldn't tell if it was blood",
+        "reason": "Clarifying if the patient is experiencing active hemoptysis is necessary to determine if urgent care is required.",
+        "requested_on": 1,
+        "question": "To clarify, have you coughed up any blood, or are you just unsure if the red mark came from your throat or elsewhere?"
+      }
+    },
+    "next_turn": {
+      "patient_answer": "I saw a tiny red streak on the tissue after I coughed. It only happened once. I cannot tell if it was blood.",
+      "model_calls": [
+        {
+          "guidelines_received": [
+            "bleeding (https://medlineplus.gov/ency/article/001927.htm). Clarify where the patient saw blood and whether the bleeding is continuing. Keep patient observations separate from any possible cause."
+          ],
+          "completed_by_provider": true,
+          "request_returned_by_model": {
+            "topic": "bleeding",
+            "patient_quote": "I saw a tiny red streak on the tissue after I coughed. It only happened once. I cannot tell if it was blood.",
+            "reason": "Clarify where the patient saw blood and whether the bleeding is continuing."
+          }
+        }
+      ],
+      "visible_response": [
+        {
+          "text_chunk": "Is the bleeding continuing now, or have you seen any more red streaks since that one time?"
+        }
+      ]
+    },
+    "verified": true
+  }
+]

@@ -1,0 +1,221 @@
+{
+  "version": 1,
+  "language": "en",
+  "date": "2026-12-04",
+  "reason": {
+    "text": "My stomach pain has come back, and I want to know if it is the same problem.",
+    "turn": 1
+  },
+  "concerns": [
+    {
+      "text": "I want to know if it is the same problem",
+      "turn": 1
+    }
+  ],
+  "statements": [
+    {
+      "text": "My stomach pain has come back, and I want to know if it is the same problem.",
+      "turn": 1,
+      "question": null,
+      "show": true
+    },
+    {
+      "text": "It started yesterday. It is lower down now, feels like a dull ache, and has been constant. I feel nauseated, but I haven't vomited.",
+      "turn": 3,
+      "question": "How does this pain compare with the upper abdominal burning you had in September?",
+      "show": false
+    },
+    {
+      "text": "A heating pad helped a little. The September famotidine helped then. I finished the 14-day course and haven't taken it since.",
+      "turn": 5,
+      "question": "What have you tried for this pain so far?",
+      "show": false
+    },
+    {
+      "text": "Yes. I also had blood drawn the same day, but I don't know either result.",
+      "turn": 7,
+      "question": "Were you able to get the abdominal ultrasound ordered at your October visit?",
+      "show": false
+    },
+    {
+      "text": "Six out of ten.",
+      "turn": 9,
+      "question": "How strong is the pain right now, from 0 to 10?",
+      "show": true
+    },
+    {
+      "text": "No, that's all.",
+      "turn": 11,
+      "question": "Is there anything else about this visit that you'd like us to record?",
+      "show": false
+    }
+  ],
+  "past_records": [
+    {
+      "date": "2026-09-08",
+      "findings": [
+        {
+          "record_ref": "88888888-8888-4888-8888-888888888881#2",
+          "document_id": "88888888-8888-4888-8888-888888888881",
+          "date": "2026-09-08",
+          "page": 2,
+          "prior_visit_id": null,
+          "prior_visit_turn": null,
+          "text": "Intermittent upper abdominal burning after meals.",
+          "relevance": "prior_episode"
+        }
+      ],
+      "replies": [
+        {
+          "record_ref": "88888888-8888-4888-8888-888888888881#2",
+          "status": "corrected",
+          "question": "How does this pain compare with the upper abdominal burning you had in September?",
+          "answer": "It started yesterday. It is lower down now, feels like a dull ache, and has been constant. I feel nauseated, but I haven't vomited.",
+          "turn": 3
+        }
+      ]
+    },
+    {
+      "date": "2026-09-08",
+      "findings": [
+        {
+          "record_ref": "88888888-8888-4888-8888-888888888882#1",
+          "document_id": "88888888-8888-4888-8888-888888888882",
+          "date": "2026-09-08",
+          "page": 1,
+          "prior_visit_id": null,
+          "prior_visit_turn": null,
+          "text": "Famotidine 20 mg nightly for 14 days.",
+          "relevance": "treatment"
+        }
+      ],
+      "replies": []
+    },
+    {
+      "date": "2026-10-03",
+      "findings": [
+        {
+          "record_ref": "88888888-8888-4888-8888-888888888883#1",
+          "document_id": "88888888-8888-4888-8888-888888888883",
+          "date": "2026-10-03",
+          "page": 1,
+          "prior_visit_id": null,
+          "prior_visit_turn": null,
+          "text": "Famotidine 20 mg nightly listed as active.",
+          "relevance": "discrepancy"
+        }
+      ],
+      "replies": [
+        {
+          "record_ref": "88888888-8888-4888-8888-888888888883#1",
+          "status": "corrected",
+          "question": "What have you tried for this pain so far?",
+          "answer": "A heating pad helped a little. The September famotidine helped then. I finished the 14-day course and haven't taken it since.",
+          "turn": 5
+        }
+      ]
+    },
+    {
+      "date": "2026-10-03",
+      "findings": [
+        {
+          "record_ref": "88888888-8888-4888-8888-888888888884#2",
+          "document_id": "88888888-8888-4888-8888-888888888884",
+          "date": "2026-10-03",
+          "page": 2,
+          "prior_visit_id": null,
+          "prior_visit_turn": null,
+          "text": "Abdominal ultrasound ordered.",
+          "relevance": "test"
+        }
+      ],
+      "replies": [
+        {
+          "record_ref": "88888888-8888-4888-8888-888888888884#2",
+          "status": "confirmed",
+          "question": "Were you able to get the abdominal ultrasound ordered at your October visit?",
+          "answer": "Yes. I also had blood drawn the same day, but I don't know either result.",
+          "turn": 7,
+          "test_result": {
+            "record_ref": "77777777-7777-4777-8777-777777777777#1",
+            "document_id": "77777777-7777-4777-8777-777777777777",
+            "date": "2026-10-06",
+            "page": 1,
+            "prior_visit_id": null,
+            "prior_visit_turn": null,
+            "text": "Abdominal ultrasound report: gallbladder wall measures 2 mm.",
+            "relevance": "test"
+          }
+        }
+      ]
+    },
+    {
+      "date": "2026-10-06",
+      "findings": [
+        {
+          "record_ref": "88888888-8888-4888-8888-888888888886#3",
+          "document_id": "88888888-8888-4888-8888-888888888886",
+          "date": "2026-10-06",
+          "page": 3,
+          "prior_visit_id": null,
+          "prior_visit_turn": null,
+          "text": "ALT: 34 U/L.",
+          "relevance": "test"
+        }
+      ],
+      "replies": []
+    }
+  ],
+  "symptoms": [
+    {
+      "key": "site",
+      "label": "Where you felt it",
+      "value": "Lower abdomen",
+      "turn": 3
+    },
+    {
+      "key": "onset",
+      "label": "When it began",
+      "value": "Yesterday",
+      "turn": 3
+    },
+    {
+      "key": "character",
+      "label": "How it felt",
+      "value": "Dull ache",
+      "turn": 3
+    },
+    {
+      "key": "associations",
+      "label": "Other symptoms",
+      "value": "Nausea; Denied vomiting",
+      "turn": 3
+    },
+    {
+      "key": "time_course",
+      "label": "How it changed over time",
+      "value": "Constant since onset",
+      "turn": 3
+    },
+    {
+      "key": "exacerbating_relieving",
+      "label": "What made it better or worse",
+      "value": "A heating pad helped a little",
+      "turn": 5
+    },
+    {
+      "key": "severity",
+      "label": "How strong it felt",
+      "value": "6/10",
+      "turn": 9
+    }
+  ],
+  "missing": [
+    "Whether it spread"
+  ],
+  "unresolved": [
+    "Whether the pain spreads and what makes it worse are still unclear."
+  ],
+  "completion": "patient_ended",
+  "urgent": null
+}

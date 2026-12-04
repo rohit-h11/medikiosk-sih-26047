@@ -3,11 +3,7 @@ from app.schemas.auth import (
     UserRegister,
     UserLogin,
     UserProfile,
-    TokenResponse,
-    ABHARequestOTP,
-    ABHARequestOTPResponse,
-    ABHAVerifyOTP,
-    ABHASessionResponse
+    TokenResponse
 )
 from app.schemas.abdm import ABDMConsentRequest, ABDMConsentResponse
 from app.schemas.dialogue import (

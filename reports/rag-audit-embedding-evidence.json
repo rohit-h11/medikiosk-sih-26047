@@ -1,0 +1,94 @@
+{
+  "max_seq_length": 512,
+  "over_limit": 99,
+  "over_limit_by_domain": {
+    "ayurveda": 87,
+    "prakriti_assessment": 4,
+    "allopathy": 8
+  },
+  "max_tokens": 1505,
+  "vector_checks": [
+    {
+      "chunk_id": "ccras_prakriti_physical___anatomical_predictors_sub_1",
+      "cosine": 1.000000117776221
+    },
+    {
+      "chunk_id": "stw_manual_v1_p4_sub_1",
+      "cosine": 1.0000000291412747
+    },
+    {
+      "chunk_id": "stw_manual_v1_p13_sub_5",
+      "cosine": 1.0000000796969284
+    },
+    {
+      "chunk_id": "namaste_ayu_0",
+      "cosine": 1.0000000564851512
+    },
+    {
+      "chunk_id": "namaste_ed_8_5_932",
+      "cosine": 1.0000001162139511
+    }
+  ],
+  "replay": [
+    {
+      "query": "Doctor Question: आज मैं आपकी क्या मदद कर सकता हूँ? | Patient Answer: I have terrible back pain.",
+      "matches": [
+        {
+          "chunk_id": "stw_manual_v1_p11_sub_3",
+          "title": "ICMR Protocol: Symptomatic Bradyarrhythmias — Diagnostic Workup (Basic vs Desirable vs Optional)",
+          "similarity": 0.601572091554267
+        },
+        {
+          "chunk_id": "stw_manual_v1_p13_sub_1",
+          "title": "ICMR Protocol: Management of Stable Angina — ICD-10 Code & Definition",
+          "similarity": 0.601078824250622
+        },
+        {
+          "chunk_id": "stw_manual_v1_p11_sub_5",
+          "title": "ICMR Protocol: Symptomatic Bradyarrhythmias — Pharmacotherapy & Step-by-Step Management",
+          "similarity": 0.5972043260508438
+        },
+        {
+          "chunk_id": "stw_manual_v1_p13_sub_2",
+          "title": "ICMR Protocol: Management of Stable Angina — Immediate Red Flags & Emergency Triage Indicators",
+          "similarity": 0.5958935137414982
+        },
+        {
+          "chunk_id": "stw_manual_v1_p4_sub_3",
+          "title": "ICMR Protocol: General Clinical Triage Framework & Standard Treatment Advisory — Diagnostic Workup (Basic vs Desirable vs Optional)",
+          "similarity": 0.5884524025256084
+        }
+      ]
+    },
+    {
+      "query": "I have terrible back pain.",
+      "matches": [
+        {
+          "chunk_id": "stw_manual_v1_p13_sub_1",
+          "title": "ICMR Protocol: Management of Stable Angina — ICD-10 Code & Definition",
+          "similarity": 0.535628543583092
+        },
+        {
+          "chunk_id": "stw_manual_v1_p4_sub_2",
+          "title": "ICMR Protocol: General Clinical Triage Framework & Standard Treatment Advisory — Immediate Red Flags & Emergency Triage Indicators",
+          "similarity": 0.5154585939757581
+        },
+        {
+          "chunk_id": "stw_manual_v1_p11_sub_1",
+          "title": "ICMR Protocol: Symptomatic Bradyarrhythmias — ICD-10 Code & Definition",
+          "similarity": 0.5140477978281539
+        },
+        {
+          "chunk_id": "stw_manual_v1_p13_sub_2",
+          "title": "ICMR Protocol: Management of Stable Angina — Immediate Red Flags & Emergency Triage Indicators",
+          "similarity": 0.5123079239366153
+        },
+        {
+          "chunk_id": "stw_manual_v1_p11_sub_5",
+          "title": "ICMR Protocol: Symptomatic Bradyarrhythmias — Pharmacotherapy & Step-by-Step Management",
+          "similarity": 0.5006056615145597
+        }
+      ]
+    }
+  ]
+}

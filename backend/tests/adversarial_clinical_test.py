@@ -20,7 +20,6 @@ if sys.stdout.encoding.lower() != 'utf-8':
 
 from app.ai.dialogue.models import PatientContext, ConversationMessage
 from app.ai.dialogue.dialogue_manager import get_next_dialogue_turn
-from app.ai.dialogue.llm_client import scan_text_for_red_flags
 
 ADVERSARIAL_CASES = [
     # --------------------------------------------------------------------------

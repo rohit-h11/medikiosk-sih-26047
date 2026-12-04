@@ -6,7 +6,6 @@ import {
   Camera,
   Upload,
   X,
-  Loader2,
   ArrowRight,
   AlertTriangle,
   FileText,
@@ -21,6 +20,7 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
+import { LoadingIndicator } from '@/components/LoadingIndicator';
 import { AbdmLogo } from '@/assets/AbdmLogo';
 import { useTranslation } from '@/hooks/useTranslation';
 import { QRCodeSVG } from 'qrcode.react';
@@ -45,7 +45,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
 
   // Active Patient Name (Dynamic from Supabase)
   const patientName = profile?.name || 'Ayushman Beneficiary';
-  const patientId = profile?.abhaNumber || 'PAT-ROHIT-01';
+  const patientId = profile?.patientId || '';
 
   // Upload & Camera State
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -59,6 +59,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
     score?: number;
     reasons?: string[];
   } | null>(null);
+  const [failedScan, setFailedScan] = useState<{ file: File; previewUrl: string; message: string } | null>(null);
   const [uploadedDoc, setUploadedDoc] = useState<{
     name: string;
     previewUrl: string;
@@ -70,6 +71,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
   // QR Mobile Upload State
   const [showQrModal, setShowQrModal] = useState(false);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
   const [qrPollingIntervalId, setQrPollingIntervalId] = useState<ReturnType<typeof setInterval> | null>(null);
 
   const getApiBase = () => '/api/v1';
@@ -162,8 +164,18 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
   // 2. Trigger Mobile QR Upload
   const handleUploadFromDeviceClick = async () => {
     if (isProcessing) return;
+    if (!patientId) {
+      setQualityWarning({ message: 'Your patient session is missing. Please sign in again before uploading a document.' });
+      return;
+    }
     
     setIsProcessing(true);
+    setQrError(null);
+    setCameraError(null);
+    setFailedScan(null);
+    setQualityWarning(null);
+    setCapturedSnapshotUrl(null);
+    setUploadedDoc(null);
     setScanStatusStage('Initializing secure mobile link...');
     
     try {
@@ -174,7 +186,10 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
         method: 'POST',
         body: sessionFormData
       });
-      if (!res.ok) throw new Error('Failed to create session');
+      if (!res.ok) {
+        const failure = await res.json().catch(() => null);
+        throw new Error(failure?.detail || 'Failed to create mobile upload session.');
+      }
       const data = await res.json();
       
       // Fetch dynamic IP so the QR code ALWAYS works on the local network
@@ -199,7 +214,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
       } else if ((import.meta as any).env && (import.meta as any).env.VITE_NGROK_URL) {
         finalQrUrl = `${(import.meta as any).env.VITE_NGROK_URL}/mobile-upload?session=${data.session_id}`;
       } else {
-        finalQrUrl = `http://${dynamicIp}:3000/mobile-upload?session=${data.session_id}`;
+        finalQrUrl = `http://${dynamicIp}:${window.location.port || '3000'}/mobile-upload?session=${data.session_id}`;
       }
       
       setQrUrl(finalQrUrl);
@@ -209,8 +224,17 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
       const interval = setInterval(async () => {
         try {
           const pollRes = await fetch(`${getApiBase()}/mobile-upload/session/${data.session_id}`);
-          if (pollRes.ok) {
+          if (!pollRes.ok) {
+            clearInterval(interval);
+            setQrPollingIntervalId(null);
+            setShowQrModal(false);
+            setIsProcessing(false);
+            setCameraError(pollRes.status === 404
+              ? 'Mobile upload link expired. Generate a new QR code.'
+              : 'Could not check mobile upload status. Generate a new QR code.');
+          } else {
             const pollData = await pollRes.json();
+            setQrError(pollData.error || null);
             if (pollData.status === 'complete' && pollData.result) {
               clearInterval(interval);
               setShowQrModal(false);
@@ -223,15 +247,15 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
                 ocrResult: pollData.result,
               });
               setIsProcessing(false);
-            } else if (pollData.status === 'error') {
+            } else if (pollData.status === 'error' || pollData.status === 'quality_rejected') {
               clearInterval(interval);
               setShowQrModal(false);
               setIsProcessing(false);
               setCameraError('Mobile upload failed: ' + (pollData.error || 'Unknown error'));
             }
           }
-        } catch (e) {
-          console.error('Polling error', e);
+        } catch {
+          setQrError('Could not check the mobile upload. MediKiosk will try again.');
         }
       }, 2000);
       
@@ -239,7 +263,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
       
     } catch (err) {
       console.error(err);
-      setCameraError('Could not start mobile upload session.');
+      setCameraError(err instanceof Error ? err.message : 'Could not start mobile upload session.');
       setIsProcessing(false);
     }
   };
@@ -253,8 +277,13 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
 
   // 3. Process File (from device or camera snapshot)
   const handleFileSelected = async (file: File, frameDataUrl?: string) => {
+    if (!patientId) {
+      setQualityWarning({ message: 'Your patient session is missing. Please sign in again before uploading a document.' });
+      return;
+    }
     setIsProcessing(true);
     setQualityWarning(null);
+    setFailedScan(null);
     setUploadedDoc(null);
     setScanStatusStage('Scanning document frame...');
 
@@ -280,68 +309,31 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
         body: formData,
       });
 
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-
-      if (response.ok) {
-        const ocrData = await response.json();
-
-        if (ocrData.status === 'quality_rejected' || ocrData.retake_required) {
-          setQualityWarning({
-            message: ocrData.message || 'Image was blurry or unreadable. Please hold steady and retake.',
-            score: ocrData.quality_score,
-            reasons: ocrData.quality_reasons,
-          });
-        } else {
-          setUploadedDoc({
-            name: file.name,
-            previewUrl,
-            ocrResult: ocrData,
-          });
-        }
-      } else {
-        // Fallback demo payload
-        setUploadedDoc({
-          name: file.name,
-          previewUrl,
-          ocrResult: {
-            status: 'completed',
-            quality_score: 95.0,
-            extracted_data: {
-              document_type: 'prescription',
-              clinic_or_hospital: 'Civil Hospital OPD',
-              document_date: 'Today',
-              diagnoses: [{ condition: 'Acute Upper Respiratory Tract Infection', coding_system: 'ICD-10', code: 'J06.9' }],
-              medications: [
-                { name: 'Tab Paracetamol', dosage: '500mg', frequency: '1-0-1 (BD)', duration: '5 days', instructions: 'After food with water' },
-                { name: 'Syp Cetirizine', dosage: '5ml', frequency: '0-0-1 (At Bedtime)', duration: '3 days', instructions: 'Before sleep' }
-              ]
-            }
-          },
-        });
+      if (!response.ok) {
+        const message = response.status === 503 ? 'The document scan could not be saved.'
+          : response.status === 401 ? 'Your patient session has ended. Please sign in again.'
+          : 'The document scan could not be completed.';
+        setFailedScan({ file, previewUrl, message });
+        return;
       }
-    } catch (err) {
+      const ocrData = await response.json();
+
+      if (ocrData.status === 'quality_rejected' || ocrData.retake_required) {
+        setQualityWarning({
+          message: ocrData.message || 'Image was blurry or unreadable. Please hold steady and retake.',
+          score: ocrData.quality_score,
+          reasons: ocrData.quality_reasons,
+        });
+      } else if (ocrData.status === 'completed' && ocrData.extracted_data) {
+        setUploadedDoc({ name: file.name, previewUrl, ocrResult: ocrData });
+      } else {
+        throw new Error('Scan returned no results');
+      }
+    } catch {
+      setFailedScan({ file, previewUrl, message: 'The document scan could not be completed.' });
+    } finally {
       clearTimeout(timer1);
       clearTimeout(timer2);
-      console.warn('OCR processing fallback:', err);
-      setUploadedDoc({
-        name: file.name,
-        previewUrl,
-        ocrResult: {
-          status: 'completed',
-          quality_score: 92.0,
-          extracted_data: {
-            document_type: 'prescription',
-            clinic_or_hospital: 'Civil Hospital OPD',
-            document_date: 'Today',
-            diagnoses: [{ condition: 'Clinical Consultation Record', coding_system: 'ICD-10', code: 'Z00.0' }],
-            medications: [
-              { name: 'Tab Paracetamol', dosage: '500mg', frequency: '1-0-1 (BD)', duration: '5 days', instructions: 'After food with water' }
-            ]
-          }
-        },
-      });
-    } finally {
       setIsProcessing(false);
     }
   };
@@ -381,6 +373,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
     setCapturedSnapshotUrl(null);
     setUploadedDoc(null);
     setQualityWarning(null);
+    setFailedScan(null);
     if (videoRef.current && stream) {
       videoRef.current.srcObject = stream;
       videoRef.current.play().catch(() => {});
@@ -409,7 +402,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
         type="file"
         ref={fileInputRef}
         style={{ display: 'none' }}
-        accept="image/jpeg,image/png,image/webp,application/pdf"
+        accept="image/jpeg,image/png,image/webp"
         onChange={(e) => {
           if (e.target.files && e.target.files[0]) {
             handleFileSelected(e.target.files[0]);
@@ -455,9 +448,26 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
         </div>
       </header>
 
+      {failedScan && (
+        <div className="figma-upload-warning-card" role="alert">
+          <AlertTriangle size={24} />
+          <div className="figma-upload-warning-text">
+            <strong>{failedScan.message}</strong>
+            <p>Retry this scan or choose another image.</p>
+          </div>
+          <button
+            type="button"
+            className="figma-warning-dismiss-btn"
+            onClick={() => void handleFileSelected(failedScan.file, failedScan.previewUrl)}
+          >
+            {t('visit_retry')}
+          </button>
+        </div>
+      )}
+
       {/* Quality Triage Warning Alert */}
       {qualityWarning && (
-        <div className="figma-upload-warning-card">
+        <div className="figma-upload-warning-card" role="alert">
           <AlertTriangle size={24} color="#d97706" style={{ flexShrink: 0, marginTop: 2 }} />
           <div className="figma-upload-warning-text">
             <strong>
@@ -520,10 +530,12 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
                 <div className="figma-scan-corner br" />
               </div>
               <div className="figma-scan-hud-badge">
-                <Loader2 className="animate-spin" size={24} color="#34c759" />
+                <LoadingIndicator size="large" variant="spinner" ariaLabel="Processing document" />
                 <div className="figma-scan-hud-text">
                   <span className="figma-scan-hud-title">{scanStatusStage}</span>
-                  <span className="figma-scan-hud-sub">Gemini 3.6 Flash & pgvector Ingestion</span>
+                  <span className="figma-scan-hud-sub">
+                    {scanStatusStage.startsWith('Initializing') ? 'Preparing your phone upload' : 'Extracting and saving your record'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -547,8 +559,8 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
           >
             {isProcessing ? (
               <>
-                <Loader2 className="animate-spin" size={20} style={{ marginRight: 8 }} />
-                Digitizing Document...
+                <LoadingIndicator className="figma-upload-inline-loader" size="small" variant="spinner" ariaLabel="Digitizing document" />
+                {scanStatusStage.startsWith('Initializing') ? 'Preparing Phone Upload...' : 'Digitizing Document...'}
               </>
             ) : (
               <>
@@ -588,7 +600,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
                 </span>
                 <div className="figma-review-badges">
                   <span className="figma-review-badge type">
-                    <CheckCircle size={12} /> Verified by Vision AI
+                    <CheckCircle size={12} /> Scan complete
                   </span>
                   {uploadedDoc.ocrResult?.quality_score && (
                     <span className="figma-review-badge score">
@@ -798,6 +810,7 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
             <p style={{ color: '#475569', marginBottom: '32px', fontSize: '16px' }}>
               Scan this QR code with your mobile device to securely upload a document.
             </p>
+            {qrError && <p role="alert">{qrError}</p>}
             
             <div style={{ 
               display: 'inline-block', 
@@ -823,9 +836,8 @@ export const ScreenD4_UploadDocument: React.FC<ScreenD4UploadDocumentProps> = ({
               </a>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', marginBottom: '32px', color: '#0f766e', fontWeight: 500 }}>
-              <Loader2 className="animate-spin" size={20} />
-              Waiting for mobile upload...
+            <div className="figma-mobile-upload-wait" style={{ display: 'flex', justifyContent: 'center', marginBottom: '32px', color: '#15803d', fontWeight: 500 }}>
+              <LoadingIndicator label="Waiting for mobile upload…" size="small" variant="spinner" />
             </div>
 
             <button

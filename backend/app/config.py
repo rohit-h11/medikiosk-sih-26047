@@ -26,10 +26,12 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "your-service-role-key")
     SUPABASE_JWT_SECRET: str = os.getenv("SUPABASE_JWT_SECRET", "your-supabase-jwt-secret")
     
-    # Gemini document extraction and interview dialogue
-    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    # One explicitly configured dialogue model; no provider/model fallback chain.
-    GEMINI_DIALOGUE_MODEL: str = "gemini-3.6-flash"
+    # FreeLLMAPI is the single LLM gateway for interview and OCR.
+    FREELLMAPI_BASE_URL: str = os.getenv("FREELLMAPI_BASE_URL", "http://127.0.0.1:31415")
+    FREELLMAPI_API_KEY: str = os.getenv("FREELLMAPI_API_KEY", "")
+    FREELLMAPI_INTERVIEW_MODEL: str = os.getenv("FREELLMAPI_INTERVIEW_MODEL", "auto:interview-json")
+    FREELLMAPI_OCR_MODEL: str = os.getenv("FREELLMAPI_OCR_MODEL", "auto:vision")
+    FREELLMAPI_TIMEOUT_SECONDS: float = float(os.getenv("FREELLMAPI_TIMEOUT_SECONDS", "60"))
     DIALOGUE_MAX_TOKENS: int = 4096
     DIALOGUE_TIMEOUT_SECONDS: float = 30.0
     RAG_TIMEOUT_SECONDS: float = 5.0

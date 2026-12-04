@@ -198,7 +198,8 @@ def check_existing_duplicates(
     dhash_fingerprint: Optional[str] = None,
     phash_fingerprint: Optional[str] = None,
     document_type: Optional[str] = None,
-    supabase_client: Any = None
+    supabase_client: Any = None,
+    completed_only: bool = False,
 ) -> Tuple[bool, Optional[str], Optional[str]]:
     """
     High-Performance Multi-Tier Duplicate Check:
@@ -217,7 +218,8 @@ def check_existing_duplicates(
             .select("id") \
             .eq("patient_id", patient_id) \
             .eq("file_hash_sha256", sha256_hash.lower())
-        
+        if completed_only:
+            sha_query = sha_query.eq("ocr_status", "completed")
         if document_type:
             sha_query = sha_query.eq("document_type", document_type)
 
@@ -237,6 +239,8 @@ def check_existing_duplicates(
             hash_query = supabase_client.table("patient_medical_documents") \
                 .select("id, perceptual_hash_dhash, perceptual_hash_phash") \
                 .eq("patient_id", patient_id)
+            if completed_only:
+                hash_query = hash_query.eq("ocr_status", "completed")
             if document_type:
                 hash_query = hash_query.eq("document_type", document_type)
             hash_rows = hash_query.execute().data or []
@@ -245,6 +249,8 @@ def check_existing_duplicates(
             hash_query = supabase_client.table("patient_medical_documents") \
                 .select("id, perceptual_hash_dhash") \
                 .eq("patient_id", patient_id)
+            if completed_only:
+                hash_query = hash_query.eq("ocr_status", "completed")
             if document_type:
                 hash_query = hash_query.eq("document_type", document_type)
             hash_rows = hash_query.execute().data or []

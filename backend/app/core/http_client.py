@@ -13,7 +13,7 @@ _client_lock = asyncio.Lock()
 async def get_async_http_client() -> httpx.AsyncClient:
     """Return a process-wide connection-pooled HTTP client.
 
-    The interview path makes sequential requests to Sarvam and Gemini.
+    The interview path makes sequential requests to Sarvam and FreeLLMAPI.
     Reusing one client avoids paying a new TCP/TLS connection setup cost for
     every stage of every turn.
     """

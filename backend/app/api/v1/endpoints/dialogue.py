@@ -4,13 +4,14 @@ Provides REST API endpoints for hospital kiosk touchscreens:
 - /start: Initialize patient interview session and retrieve first SOCRATES question
 - /turn: Submit patient response or touchscreen choice and receive next turn
 - /session/{session_id}: View active session state and SOCRATES slot status
-- /red-flag-check: Fast emergency screening
+- /red-flag-check: Contextual emergency screening
 """
 
 import copy
 from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, HTTPException, status, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, status, UploadFile, File, Form, Request
 from pydantic import BaseModel, Field
+from app.core.kiosk_auth import require_kiosk_session
 from app.core.pipeline import PipelineError
 
 from app.ai.dialogue import (
@@ -62,16 +63,17 @@ class RedFlagCheckResponse(BaseModel):
     alert: Optional[RedFlagAlert] = None
 
 @router.post("/start", response_model=SessionTurnResponse, status_code=status.HTTP_201_CREATED)
-async def start_dialogue_session(request: StartSessionRequest):
+async def start_dialogue_session(request: StartSessionRequest, http_request: Request):
     """
     Initialize a new clinical dialogue interview session.
     Takes patient context (demographics, complaint, medical history) and calls the LLM
     to generate the initial question with touch-screen options according to SOCRATES.
     """
+    patient_id = require_kiosk_session(http_request)["patient"]["id"]
     try:
         complaint = request.chief_complaint or request.chief_complaint_hint
         ctx = PatientContext(
-            patient_id=request.patient_id,
+            patient_id=patient_id,
             name=request.name,
             age=request.age,
             gender=request.gender,
@@ -124,14 +126,14 @@ async def start_dialogue_session(request: StartSessionRequest):
         )
 
 @router.post("/turn", response_model=SessionTurnResponse)
-async def submit_dialogue_turn(request: DialogueTurnRequest):
+async def submit_dialogue_turn(request: DialogueTurnRequest, http_request: Request):
     """
     Submit a patient utterance or touchscreen choice selection.
     Appends the response to conversation history, invokes the LLM to assess SOCRATES progress,
     and returns the next relevant clinical question or decides to stop.
     """
     session = copy.deepcopy(get_session(request.session_id))
-    if not session:
+    if not session or session.patient_context.patient_id != require_kiosk_session(http_request)["patient"]["id"]:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Dialogue session '{request.session_id}' not found."
@@ -194,12 +196,12 @@ async def submit_dialogue_turn(request: DialogueTurnRequest):
         )
 
 @router.get("/session/{session_id}", response_model=DialogueSession)
-async def get_dialogue_session_endpoint(session_id: str):
+async def get_dialogue_session_endpoint(session_id: str, request: Request):
     """
     Retrieve full session details, conversation history, and accumulated SOCRATES state.
     """
     session = get_session(session_id)
-    if not session:
+    if not session or session.patient_context.patient_id != require_kiosk_session(request)["patient"]["id"]:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Dialogue session '{session_id}' not found."
@@ -207,11 +209,10 @@ async def get_dialogue_session_endpoint(session_id: str):
     return session
 
 @router.post("/red-flag-check", response_model=RedFlagCheckResponse)
-async def check_red_flags(request: RedFlagCheckRequest):
-    """
-    Standalone sub-5ms rule-based check for acute emergency medical symptoms.
-    """
-    alert = scan_text_for_red_flags(request.text)
+async def check_red_flags(request: Request, body: RedFlagCheckRequest):
+    """Screen the patient's complete statement for an active emergency."""
+    require_kiosk_session(request)
+    alert = await scan_text_for_red_flags(body.text)
     return RedFlagCheckResponse(
         is_red_flag=bool(alert and alert.is_red_flag),
         alert=alert
@@ -219,15 +220,15 @@ async def check_red_flags(request: RedFlagCheckRequest):
 
 @router.post("/stream-turn", summary="Real-time SSE Token Stream -> Voice TTS (Primary)")
 async def stream_dialogue_turn_endpoint(
+    request: Request,
     audio_file: Optional[UploadFile] = File(None, description="16kHz audio from Push-to-Talk"),
     text_response: Optional[str] = Form(None, description="Typed text or touchscreen response"),
     selected_option_id: Optional[str] = Form(None, description="Selected option ID"),
     session_id: Optional[str] = Form(None, description="Active session ID"),
-    patient_id: str = Form("PAT-DEMO-01", description="Patient ID in Supabase"),
+    patient_id: Optional[str] = Form(None),
     hospital_type: str = Form("allopathy", description="'allopathy' | 'ayurveda'"),
     language: str = Form("hi", description="Patient language ISO code ('hi', 'ta', 'te', 'mr', 'bn', 'en')"),
-    conversation_history: Optional[str] = Form("[]", description="JSON history"),
-    max_turns: int = Form(10, description="Max questions limit"),
+    max_turns: int = Form(10, ge=1, le=30),
     chief_complaint_hint: Optional[str] = Form(None, description="Chief complaint hint")
 ):
     """
@@ -237,6 +238,7 @@ async def stream_dialogue_turn_endpoint(
     """
     from app.api.v1.endpoints.interview import stream_interview_turn
     return await stream_interview_turn(
+        request=request,
         audio_file=audio_file,
         text_response=text_response,
         selected_option_id=selected_option_id,
@@ -244,7 +246,6 @@ async def stream_dialogue_turn_endpoint(
         patient_id=patient_id,
         hospital_type=hospital_type,
         language=language,
-        conversation_history=conversation_history,
         max_turns=max_turns,
         chief_complaint_hint=chief_complaint_hint
     )

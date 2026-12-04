@@ -13,6 +13,7 @@ import sys
 import io
 import time
 import json
+import os
 import random
 import asyncio
 import hashlib
@@ -78,7 +79,7 @@ def benchmark_prakriti_large_scale(trials: int = 10000) -> Dict[str, Any]:
 # ==============================================================================
 # 2. EMERGENCY TRIAGE & RED-FLAG STATISTICAL BENCHMARK (60 CASES)
 # ==============================================================================
-def benchmark_red_flags_statistical() -> Dict[str, Any]:
+async def benchmark_red_flags_statistical() -> Dict[str, Any]:
     print("\n[2/4] Running Clinical Emergency Triage Benchmark on 60 Diverse Presentations...")
     
     # 40 TRUE POSITIVES (Critical Red-Flags / Emergencies)
@@ -166,7 +167,7 @@ def benchmark_red_flags_statistical() -> Dict[str, Any]:
     # Evaluate Positives
     for text in positives:
         t0 = time.perf_counter_ns()
-        alert = scan_text_for_red_flags(text)
+        alert = await scan_text_for_red_flags(text)
         t1 = time.perf_counter_ns()
         latencies.append((t1 - t0) / 1000.0)
         
@@ -178,7 +179,7 @@ def benchmark_red_flags_statistical() -> Dict[str, Any]:
     # Evaluate Negatives
     for text in negatives:
         t0 = time.perf_counter_ns()
-        alert = scan_text_for_red_flags(text)
+        alert = await scan_text_for_red_flags(text)
         t1 = time.perf_counter_ns()
         latencies.append((t1 - t0) / 1000.0)
         
@@ -302,11 +303,14 @@ def run_comprehensive_suite():
     print(f" 📊 Doshic Distribution: {prakriti_res['distribution']}")
     
     # 2. Emergency Triage 60 cases
-    triage_res = benchmark_red_flags_statistical()
-    print(f" ✅ Sensitivity (Recall): {triage_res['sensitivity_recall_pct']}% ({triage_res['true_positives']}/{triage_res['true_positives']+triage_res['false_negatives']} Emergencies Detected)")
-    print(f" ✅ Specificity: {triage_res['specificity_pct']}% ({triage_res['true_negatives']}/{triage_res['true_negatives']+triage_res['false_positives']} Routine Cases Correctly Passed)")
-    print(f" ✅ Precision: {triage_res['precision_pct']}% | Overall Accuracy: {triage_res['overall_accuracy_pct']}% | F1-Score: {triage_res['f1_score']}")
-    print(f" ⏱️ Pre-Triage Interception Latency: {triage_res['avg_triage_latency_us']} µs")
+    triage_res = None
+    if os.getenv("RUN_LIVE_LLM_TESTS") == "1":
+        triage_res = asyncio.run(benchmark_red_flags_statistical())
+        print(f" ✅ Sensitivity: {triage_res['sensitivity_recall_pct']}% | Specificity: {triage_res['specificity_pct']}%")
+        print(f" ✅ Precision: {triage_res['precision_pct']}% | Accuracy: {triage_res['overall_accuracy_pct']}% | F1: {triage_res['f1_score']}")
+        print(f" ⏱️ Model screening latency: {triage_res['avg_triage_latency_us']} µs")
+    else:
+        print(" Set RUN_LIVE_LLM_TESTS=1 to include the live emergency screening benchmark.")
     
     # 3. Batch Compression 25 samples
     comp_res = benchmark_batch_image_compression(25)

@@ -26,26 +26,3 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     user: UserProfile
 
-# --- ABDM / ABHA Auth (Patient Kiosk) Schemas ---
-
-class ABHARequestOTP(BaseModel):
-    abha_number: str = Field(..., description="14-digit ABHA Number or registered Mobile Number")
-
-class ABHARequestOTPResponse(BaseModel):
-    txn_id: str
-    message: str = "OTP sent successfully to registered mobile number"
-
-class ABHAVerifyOTP(BaseModel):
-    txn_id: str
-    otp: str = Field(..., min_length=4, max_length=6, description="OTP received on patient mobile")
-
-class ABHASessionResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    patient_id: str
-    abha_number: str
-    abha_address: Optional[str] = None
-    name: str
-    gender: Optional[str] = None
-    date_of_birth: Optional[str] = None
-    mobile: Optional[str] = None

@@ -519,12 +519,41 @@
   animation: pulseGlow 2s ease-in-out infinite;
 }
 
+.figma-scan-hud-badge .mk-loading {
+  color: #f8fafc;
+}
+
+.figma-upload-scan-snap-btn .mk-loading {
+  color: #ffffff;
+}
+
+.figma-upload-inline-loader {
+  margin-right: 8px;
+}
+
+.figma-mobile-upload-wait .mk-loading {
+  color: #15803d;
+}
+
 @keyframes pulseGlow {
   0%, 100% {
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 0 12px rgba(52, 199, 89, 0.2);
   }
   50% {
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 0 22px rgba(52, 199, 89, 0.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .figma-scan-hud-overlay,
+  .figma-scanner-laser,
+  .figma-scan-hud-badge {
+    animation: none;
+  }
+
+  .figma-scanner-laser {
+    top: 50%;
+    opacity: 1;
   }
 }
 

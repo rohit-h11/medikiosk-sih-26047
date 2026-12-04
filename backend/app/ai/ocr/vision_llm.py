@@ -4,9 +4,7 @@ Interprets doctor cursive handwriting, Indian hospital OPD slips, Ayurvedic form
 (Churna, Kwath, Vati, Asava, Bhasma), NAMASTE/ICD-11 diagnostic terminology, and lab investigations.
 """
 
-import os
 import json
-import base64
 import re
 from typing import Optional, Dict, Any
 import cv2
@@ -16,6 +14,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from .config import VisionLLMConfig, DocumentType, MedicineSystem
+from app.ai.freellmapi_client import chat_payload, complete_chat_sync, model_for, strict_json_schema
+from app.core.pipeline import log_event
 
 from .schemas import (
     ExtractedDocumentData,
@@ -146,19 +146,10 @@ JSON Output Schema:
 
 
 class VisionLLMClient:
-    """Gemini client for multimodal clinical document extraction."""
+    """FreeLLMAPI client for multimodal clinical document extraction."""
 
     def __init__(self, config: Optional[VisionLLMConfig] = None):
         self.config = config or VisionLLMConfig()
-        self.api_key = os.getenv(self.config.api_key_env_var) or os.getenv("GOOGLE_API_KEY", "")
-        self._genai_client: Any = None
-
-        if self.api_key and self.api_key != "your-gemini-api-key-here":
-            try:
-                from google import genai  # type: ignore # pyright: ignore[reportMissingImports]
-                self._genai_client = genai.Client(api_key=self.api_key)
-            except Exception as e:
-                pass
 
     def extract_from_image(
         self,
@@ -175,55 +166,46 @@ class VisionLLMClient:
             raise ValueError("Failed to encode RGB image to JPEG format")
         jpg_bytes = encoded_jpg.tobytes()
 
-        if self._genai_client and self.api_key and self.api_key != "your-gemini-api-key-here":
-            try:
-                return self._call_gemini_api(jpg_bytes, doc_type, ocr_hint_text)
-            except Exception as e:
-                print(f"[WARNING] Live Gemini API call failed: {e}")
-                raise RuntimeError(f"Gemini Vision API failed: {str(e)}")
-        else:
-            raise ValueError("Gemini API key is not configured.")
+        return self._call_freellmapi(jpg_bytes, doc_type, ocr_hint_text)
 
-    def _call_gemini_api(
+    def _call_freellmapi(
         self,
         jpg_bytes: bytes,
         doc_type: DocumentType,
         ocr_hint_text: Optional[str] = None
     ) -> ExtractedDocumentData:
-        """Calls Google Gemini Vision API."""
-        if not self._genai_client:
-            raise ValueError("Gemini client is not initialized.")
-
-        from google.genai import types  # type: ignore # pyright: ignore[reportMissingImports]
-
+        """Calls the configured FreeLLMAPI vision route and validates its JSON."""
         user_prompt = f"Extract all clinical data from this {doc_type.value} medical document."
         if ocr_hint_text:
             user_prompt += f"\n\n[OCR Text Extraction]:\n{ocr_hint_text[:4000]}\n\nPlease use the above OCR text heavily to construct the final JSON."
-
-        contents = [
-            types.Content(
-                role="user",
-                parts=[
-                    types.Part.from_bytes(data=jpg_bytes, mime_type="image/jpeg"),
-                    types.Part.from_text(text=user_prompt)
-                ]
-            )
-        ]
-
-        generate_content_config = types.GenerateContentConfig(
-            temperature=self.config.temperature,
-            max_output_tokens=self.config.max_output_tokens,
-            response_mime_type="application/json",
-            system_instruction=CLINICAL_AYUSH_SYSTEM_PROMPT
+        schema = strict_json_schema(ExtractedDocumentData.model_json_schema())
+        # Vitals are an open-ended dict in the persistence model. The OCR prompt
+        # and fast OCR path use these stable keys, so constrain only the LLM's
+        # structured output while keeping the stored Python field a dict.
+        vital_keys = ["bp", "pulse", "weight", "temp", "spo2"]
+        nullable_string = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+        schema["properties"]["vitals"] = {
+            "type": "object",
+            "properties": {key: nullable_string for key in vital_keys},
+            "required": vital_keys,
+            "additionalProperties": False,
+        }
+        user_prompt += (
+            "\n\nReturn the required structured response only. "
+            "Do not add markdown fences or prose. Do not invent values missing from the report."
         )
-
-        response = self._genai_client.models.generate_content(
-            model=self.config.model_name,
-            contents=contents,
-            config=generate_content_config
+        model = model_for("ocr")
+        log_event("llm.request", provider="FreeLLMAPI", model=model, task="ocr")
+        payload = chat_payload(
+            "ocr", CLINICAL_AYUSH_SYSTEM_PROMPT, user_prompt,
+            max_tokens=self.config.max_output_tokens,
+            image_bytes=jpg_bytes,
+            mime_type="image/jpeg",
+            response_schema=schema,
+            schema_name="extracted_medical_document",
         )
-
-        raw_json_str = response.text or "{}"
+        raw_json_str = complete_chat_sync("ocr", payload)
+        log_event("llm.response", provider="FreeLLMAPI", model=model, task="ocr")
         return self._parse_json_to_schema(raw_json_str, doc_type)
 
     def _parse_json_to_schema(self, json_str: str, fallback_doc_type: DocumentType) -> ExtractedDocumentData:

@@ -1,0 +1,46 @@
+[
+  {
+    "speaker": "MediKiosk (standard opening)",
+    "text": "How can I help you today?"
+  },
+  {
+    "speaker": "Patient (synthetic)",
+    "text": "My stomach pain has come back, and I want to know if it is the same problem."
+  },
+  {
+    "speaker": "MediKiosk",
+    "text": "Whether this is the same problem depends on the specific characteristics of your current pain; I will help you gather that information so it can be reviewed. Where exactly in your stomach are you feeling this pain, and how does it compare to the burning pain you had in September?"
+  },
+  {
+    "speaker": "Patient (synthetic)",
+    "text": "It started yesterday. It is lower down now, feels like a dull ache, and has been constant. I feel nauseated, but I haven't vomited."
+  },
+  {
+    "speaker": "MediKiosk",
+    "text": "Whether this pain is the same as your previous episode cannot be determined until we review the full clinical picture of your current symptoms. Thanks, that helps. Does the pain travel anywhere else, or stay in one place?"
+  },
+  {
+    "speaker": "Patient (synthetic)",
+    "text": "I'm not sure whether it spreads. A heating pad helped a little. The September famotidine helped then. I finished the 14-day course and haven't taken it since."
+  },
+  {
+    "speaker": "MediKiosk",
+    "text": "How severe is the pain on a scale from 1 to 10?"
+  },
+  {
+    "speaker": "Patient (synthetic)",
+    "text": "Six out of ten."
+  },
+  {
+    "speaker": "MediKiosk",
+    "text": "Whether this is the same problem as your September episode cannot be determined without further clinical evaluation, as the location and character of your pain have changed. What else about this concern would you like to tell us?"
+  },
+  {
+    "speaker": "Patient (synthetic)",
+    "text": "I had the ultrasound done in October and had blood drawn that same day. I don't know either result."
+  },
+  {
+    "speaker": "MediKiosk",
+    "text": "Thank you for telling us about your visit."
+  }
+]

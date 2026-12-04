@@ -57,7 +57,7 @@ class PipelineConsoleFormatter(logging.Formatter):
 
 
 def redact(value: str) -> str:
-    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "SARVAM_API_KEY",
+    for name in ("FREELLMAPI_API_KEY", "SARVAM_API_KEY",
                  "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_ANON_KEY"):
         for secret in (os.getenv(name, ""), getattr(settings, name, "")):
             if secret and len(secret) > 6:
@@ -124,15 +124,8 @@ async def provider_request(
         except (ValueError, AttributeError):
             provider_error = {}
         provider_code = provider_error.get("code")
-        error_details = provider_error.get("details")
-        gemini_invalid_key = provider == "Gemini" and isinstance(error_details, list) and any(
-            isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID"
-            for item in error_details
-        )
         code = {400: "invalid_request", 401: "authentication_failed", 402: "payment_required",
                 403: "access_denied", 404: "model_or_endpoint_not_found", 429: "rate_limited"}.get(status, "provider_error")
-        if gemini_invalid_key:
-            code = "authentication_failed"
         log_event("provider.failed", level=logging.ERROR, stage=stage, provider=provider,
                   status=status, code=code, elapsed_ms=elapsed,
                   provider_request_id=response.headers.get("x-request-id"),
@@ -146,17 +139,10 @@ async def provider_request(
             404: f"{provider} could not find the configured model or endpoint.",
             429: f"{provider} is rate limited. Please try again later.",
         }.get(status, f"{provider} could not complete this request.")
-        if gemini_invalid_key:
-            message = "Gemini rejected its API key. Check GEMINI_API_KEY."
-        elif provider_code == "PGRST202":
+        if provider_code == "PGRST202":
             message = "Supabase could not find the required RPC signature. Apply the matching database migration."
         elif provider == "Sarvam" and status == 402:
             message = "Sarvam has no credits available. Add credits under Settings > Billing."
-        elif provider == "Gemini" and status == 503:
-            if "high demand" in str(provider_error.get("message", "")).lower():
-                message = "Gemini reports high demand for this model. Try again shortly."
-            else:
-                message = "Gemini is temporarily unavailable. Try again shortly."
         raise PipelineError(stage, code, message, retryable=status == 429 or status >= 500, upstream_status=status)
     try:
         data = response.json()

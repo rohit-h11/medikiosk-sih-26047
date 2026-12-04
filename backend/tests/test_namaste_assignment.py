@@ -111,17 +111,23 @@ def test_interview_schema_cannot_generate_code_or_summary():
 
 
 @pytest.mark.asyncio
-async def test_interview_retrieval_filters_before_limit(monkeypatch):
-    monkeypatch.setattr(retriever, "get_embedding_model", lambda: SimpleNamespace(encode=lambda *a, **k: SimpleNamespace(tolist=lambda: [0.1]*384)))
+async def test_interview_retrieval_filters_out_codes(monkeypatch):
+    monkeypatch.setattr(retriever, "get_embedding_model", lambda: SimpleNamespace(encode=lambda *a, **k: [0.1]*384))
+    monkeypatch.setattr(retriever, "_guidelines_rpc_available", None)
     calls = []
+
     def rpc(name, params):
         calls.append((name, params))
-        rows = [] if name == "match_patient_history" else [{"id": params["p_category"], "category": params["p_category"], "similarity": 0.8}]
+        rows = [] if name == "match_patient_history_hybrid" else [
+            {"id": category, "category": category, "domain": "ayurveda", "title": category, "similarity": 0.8}
+            for category in ("treatment_protocol", "diagnostic_criteria", "morbidity_code")
+        ]
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=rows))
+
     monkeypatch.setattr(retriever, "get_supabase_client", lambda: SimpleNamespace(rpc=rpc))
     guidelines, _ = await retriever.retrieve_dual_context_async("p", "symptoms", "ayurveda")
-    assert len(guidelines) == 2
-    assert all(p["p_category"] in {"treatment_protocol", "diagnostic_criteria"} for n, p in calls if n == "match_clinical_guidelines")
+    assert {row["category"] for row in guidelines} == {"treatment_protocol", "diagnostic_criteria"}
+    assert ("match_patient_history_hybrid", "p") in [(name, params.get("p_patient_id")) for name, params in calls]
 
 
 @pytest.mark.asyncio

@@ -167,20 +167,21 @@ def build_checks(args: argparse.Namespace) -> list[Callable[[], CheckResult]]:
     else:
         checks.append(lambda: skipped("Supabase REST API", "database", "SUPABASE_URL and a Supabase key are not configured"))
 
-    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-    gemini_models = {
-        "Gemini Interview": os.getenv("GEMINI_DIALOGUE_MODEL", "gemini-3.6-flash"),
-        "Gemini OCR": "gemini-3.6-flash",
-    }
-    for name, model in gemini_models.items():
-        if gemini_key and not gemini_key.lower().startswith("your-"):
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
-            checks.append(lambda name=name, url=url: http_request(
-                name=name, category="ai", url=url, timeout=timeout, retries=retries,
-                headers={"x-goog-api-key": gemini_key},
+    router_url = os.getenv("FREELLMAPI_BASE_URL", "http://127.0.0.1:31415").rstrip("/")
+    if configured("FREELLMAPI_API_KEY"):
+        for name, route in (
+            ("FreeLLMAPI Interview", os.getenv("FREELLMAPI_INTERVIEW_MODEL", "auto:interview-json")),
+            ("FreeLLMAPI OCR", os.getenv("FREELLMAPI_OCR_MODEL", "auto:vision")),
+        ):
+            checks.append(lambda name=name, route=route: http_request(
+                name=name, category="ai", url=f"{router_url}/v1/models?available=true",
+                timeout=timeout, retries=retries,
+                headers={"Authorization": f"Bearer {os.getenv('FREELLMAPI_API_KEY', '')}"},
             ))
-        else:
-            checks.append(lambda name=name: skipped(name, "ai", "GEMINI_API_KEY or GOOGLE_API_KEY is not configured"))
+    else:
+        checks.append(lambda: skipped(
+            "FreeLLMAPI", "ai", "FREELLMAPI_API_KEY is not configured"
+        ))
 
     sarvam_key = os.getenv("SARVAM_API_KEY")
     if sarvam_key and not sarvam_key.lower().startswith("your-"):

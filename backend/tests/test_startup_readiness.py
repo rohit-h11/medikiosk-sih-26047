@@ -59,8 +59,9 @@ async def test_failed_external_dependency_aborts_lifespan(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_startup_reports_all_failed_api_checks(monkeypatch, caplog):
+async def test_startup_reports_all_failed_api_checks(monkeypatch, caplog, tmp_path):
     caplog.set_level("INFO", logger="uvicorn.error")
+    monkeypatch.setattr(startup, "BACKEND_ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(startup, "SUPABASE_URL", "https://supabase.example")
     monkeypatch.setattr(startup, "SUPABASE_KEY", "supabase-test-secret")
     monkeypatch.setattr(startup, "get_supabase_client", Mock())
@@ -68,14 +69,14 @@ async def test_startup_reports_all_failed_api_checks(monkeypatch, caplog):
         "translation", "payment_required", "Check the service credit balance.", upstream_status=402,
     )))
     monkeypatch.setattr(startup, "check_sarvam_speech", AsyncMock())
-    monkeypatch.setattr(startup, "check_gemini", AsyncMock())
+    monkeypatch.setattr(startup, "check_freellmapi", AsyncMock())
     paths = []
 
     def respond(request):
         assert request.headers["apikey"] == "supabase-test-secret"
         path = request.url.path
         paths.append(path)
-        if path.endswith("match_patient_history"):
+        if path.endswith("match_patient_history_hybrid"):
             return httpx.Response(404, json={"code": "PGRST202", "message": "private response body"})
         if path.startswith("/rest/v1/"):
             return httpx.Response(200, json=[])
@@ -88,7 +89,7 @@ async def test_startup_reports_all_failed_api_checks(monkeypatch, caplog):
     message = caplog.text
     rows = message.splitlines()
     assert any("Sarvam translation" in row and "FAILED" in row and "HTTP 402" in row for row in rows)
-    assert any("Supabase patient-history RPC" in row and "FAILED" in row and "HTTP 404" in row for row in rows)
+    assert any("Supabase interview patient-history hybrid RPC" in row and "FAILED" in row and "HTTP 404" in row for row in rows)
     assert "migration" in message
     assert "Summary: 7 OK, 2 FAILED" in message
     assert "supabase-test-secret" not in message and "private response body" not in message
@@ -115,14 +116,48 @@ def test_embedding_loader_uses_cache_before_network(monkeypatch, cached):
 
 @pytest.mark.asyncio
 async def test_ocr_startup_sends_a_synthetic_image(monkeypatch):
-    generate = AsyncMock(return_value={"status": "ok"})
-    monkeypatch.setattr(startup, "generate_gemini_json", generate)
-    await startup.check_gemini("gemini-3.6-flash", image=True)
-    args = generate.call_args.args
-    assert args[0] == "gemini-3.6-flash"
-    image = args[2][1]["inlineData"]
-    assert image["mimeType"] == "image/jpeg"
-    assert base64.b64decode(image["data"]).startswith(b"\xff\xd8")
+    captured = {}
+
+    async def complete(task, payload):
+        captured["task"] = task
+        captured["payload"] = payload
+        return '{"status":"ok"}'
+
+    monkeypatch.setattr(startup, "complete_chat", complete)
+    await startup.check_freellmapi("ocr", image=True)
+
+    payload = captured["payload"]
+    content = payload["messages"][1]["content"]
+    assert captured["task"] == "ocr"
+    assert payload["model"] == startup.model_for("ocr")
+    assert payload["response_format"]["type"] == "json_schema"
+    image_url = content[1]["image_url"]["url"]
+    assert image_url.startswith("data:image/jpeg;base64,")
+    assert base64.b64decode(image_url.split(",", 1)[1]).startswith(b"\xff\xd8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_failure", [
+    TimeoutError(),
+    PipelineError("llm", "timeout", "FreeLLMAPI timed out."),
+    PipelineError("llm", "provider_error", "FreeLLMAPI is busy.", upstream_status=503),
+])
+async def test_dialogue_startup_recovers_on_one_retry(first_failure):
+    probe = AsyncMock(side_effect=[first_failure, None])
+    result = await startup.run_probe("FreeLLMAPI dialogue", probe(), retry=probe)
+    assert result.status == "OK"
+    assert result.details == "Probe passed (2 attempts)"
+    assert probe.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,expected_attempts", [(503, 2), (401, 1)])
+async def test_dialogue_startup_blocks_when_probe_still_fails(status, expected_attempts):
+    probe = AsyncMock(side_effect=PipelineError("llm", "provider_error", "Gemini failed.", upstream_status=status))
+    result = await startup.run_probe("FreeLLMAPI dialogue", probe(), retry=probe)
+    assert result.status == "FAILED"
+    assert f"HTTP {status}" in result.details
+    assert probe.await_count == expected_attempts
 
 
 @pytest.mark.asyncio

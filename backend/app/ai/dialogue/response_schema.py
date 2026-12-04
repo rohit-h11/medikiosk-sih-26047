@@ -1,7 +1,8 @@
 """Strict provider schema for either clinical protocol; no fabricated defaults."""
-from typing import Optional, ClassVar
+from typing import Optional, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, create_model, model_validator
+from app.ai.dialogue.intake_safety import IntakeSafetyTopic
 
 
 class StrictModel(BaseModel):
@@ -42,6 +43,54 @@ class ModelTurn(StrictModel):
         return self
 
 
+class ChartFinding(StrictModel):
+    record_ref: str
+    quote: str
+    relevance: Literal["prior_episode", "change_from_baseline", "treatment", "test", "discrepancy"]
+
+
+class TestResultEvidence(StrictModel):
+    record_ref: str
+    quote: str
+
+
+class SafetyGuidanceRequest(StrictModel):
+    topic: IntakeSafetyTopic
+    patient_quote: str
+    reason: str
+
+
+class ConversationFollowUp(StrictModel):
+    question: str
+    question_slots: list[str]
+    patient_quote: str
+
+
+class AllopathyPlanningTurn(ModelTurn):
+    require_summary: ClassVar[bool] = False
+    clinical_summary: None
+    primary_impression: None
+    provisional_differentials: list[str]
+    question_kind: Optional[Literal["symptom", "chart_symptom", "record_clarification", "follow_up", "safety", "wrap_up"]]
+    question_slots: list[str]
+    question_record: Optional[str]
+    conversation_follow_up: Optional[ConversationFollowUp]
+    chart_findings: list[ChartFinding]
+    patient_question_answer: Optional[str]
+    patient_concern: Optional[str]
+    chart_reply: Optional[Literal["confirmed", "corrected", "disputed", "unsure", "reported"]]
+    chart_response_record: Optional[str]
+    linked_test_result: Optional[TestResultEvidence]
+    safety_guidance_request: Optional[SafetyGuidanceRequest]
+    unresolved: list[str]
+
+    @model_validator(mode="after")
+    def validate_turn(self):
+        if self.is_red_flag and not self.red_flag_details:
+            raise ValueError("Emergency response must explain the alert")
+        return self
+
+
 class AyurvedaPlanningTurn(ModelTurn):
     require_summary: ClassVar[bool] = False
     clinical_summary: None
@@ -72,4 +121,4 @@ def response_model(target_slots: list[str], hospital_type: str):
     if ayurveda:
         fields["provisional_namaste_code"] = (type(None), ...)
     state = create_model("ClinicalState", __base__=StrictModel, **fields)
-    return create_model("ClinicalTurn", __base__=AyurvedaPlanningTurn if ayurveda else ModelTurn, state=(state, ...))
+    return create_model("ClinicalTurn", __base__=AyurvedaPlanningTurn if ayurveda else AllopathyPlanningTurn, state=(state, ...))

@@ -1,7 +1,8 @@
 const { setTimeout: delay } = require('node:timers/promises');
 
 async function waitForBackend() {
-  const deadline = Date.now() + 135_000;
+  // Allow two 30-second dialogue probes, up to 90 seconds for embeddings, and process startup.
+  const deadline = Date.now() + 165_000;
   while (Date.now() < deadline) {
     try {
       const response = await fetch('http://127.0.0.1:8000/health', {

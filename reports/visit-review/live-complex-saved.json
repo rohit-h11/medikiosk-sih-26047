@@ -1,0 +1,166 @@
+{
+  "date": "2026-12-04",
+  "reason": {
+    "text": "My stomach pain has come back, and I want to know if it is the same problem.",
+    "turn": 1
+  },
+  "urgent": null,
+  "missing": [],
+  "version": 1,
+  "concerns": [
+    {
+      "text": "I want to know if it is the same problem.",
+      "turn": 1
+    }
+  ],
+  "language": "en",
+  "symptoms": [
+    {
+      "key": "site",
+      "turn": 3,
+      "label": "Where you felt it",
+      "value": "lower abdomen"
+    },
+    {
+      "key": "onset",
+      "turn": 3,
+      "label": "When it began",
+      "value": "yesterday"
+    },
+    {
+      "key": "character",
+      "turn": 3,
+      "label": "How it felt",
+      "value": "dull ache"
+    },
+    {
+      "key": "radiation",
+      "turn": 5,
+      "label": "Whether it spread",
+      "value": "uncertain"
+    },
+    {
+      "key": "associations",
+      "turn": 5,
+      "label": "Other symptoms",
+      "value": "nausea; no vomiting"
+    },
+    {
+      "key": "time_course",
+      "turn": 3,
+      "label": "How it changed over time",
+      "value": "constant"
+    },
+    {
+      "key": "exacerbating_relieving",
+      "turn": 5,
+      "label": "What made it better or worse",
+      "value": "heating pad helped a little"
+    },
+    {
+      "key": "severity",
+      "turn": 7,
+      "label": "How strong it felt",
+      "value": "6/10"
+    }
+  ],
+  "completion": "routine",
+  "statements": [
+    {
+      "show": true,
+      "text": "My stomach pain has come back, and I want to know if it is the same problem.",
+      "turn": 1,
+      "question": null
+    },
+    {
+      "show": false,
+      "text": "It started yesterday. It is lower down now, feels like a dull ache, and has been constant. I feel nauseated, but I haven't vomited.",
+      "turn": 3,
+      "question": "Whether this is the same problem depends on the specific characteristics of your current pain; I will help you gather that information so it can be reviewed. Where exactly in your stomach are you feeling this pain, and how does it compare to the burning pain you had in September?"
+    },
+    {
+      "show": true,
+      "text": "I'm not sure whether it spreads. A heating pad helped a little. The September famotidine helped then. I finished the 14-day course and haven't taken it since.",
+      "turn": 5,
+      "question": "Whether this pain is the same as your previous episode cannot be determined until we review the full clinical picture of your current symptoms. Thanks, that helps. Does the pain travel anywhere else, or stay in one place?"
+    },
+    {
+      "show": false,
+      "text": "Six out of ten.",
+      "turn": 7,
+      "question": "How severe is the pain on a scale from 1 to 10?"
+    },
+    {
+      "show": true,
+      "text": "I had the ultrasound done in October and had blood drawn that same day. I don't know either result.",
+      "turn": 9,
+      "question": "Whether this is the same problem as your September episode cannot be determined without further clinical evaluation, as the location and character of your pain have changed. What else about this concern would you like to tell us?"
+    }
+  ],
+  "unresolved": [],
+  "past_records": [
+    {
+      "date": "2026-09-08",
+      "replies": [
+        {
+          "turn": 3,
+          "answer": "It started yesterday. It is lower down now, feels like a dull ache, and has been constant. I feel nauseated, but I haven't vomited.",
+          "status": "confirmed",
+          "question": "Whether this is the same problem depends on the specific characteristics of your current pain; I will help you gather that information so it can be reviewed. Where exactly in your stomach are you feeling this pain, and how does it compare to the burning pain you had in September?",
+          "record_ref": "a286e7a4-2c9c-493d-bd2a-9e01243e2699#2"
+        },
+        {
+          "turn": 7,
+          "answer": "Six out of ten.",
+          "status": "confirmed",
+          "question": "How severe is the pain on a scale from 1 to 10?",
+          "record_ref": "a286e7a4-2c9c-493d-bd2a-9e01243e2699#2"
+        }
+      ],
+      "findings": [
+        {
+          "date": "2026-09-08",
+          "page": 2,
+          "text": "Intermittent upper abdominal burning after meals.",
+          "relevance": "prior_episode",
+          "record_ref": "a286e7a4-2c9c-493d-bd2a-9e01243e2699#2",
+          "document_id": "a286e7a4-2c9c-493d-bd2a-9e01243e2699",
+          "prior_visit_id": null,
+          "prior_visit_turn": null
+        }
+      ]
+    },
+    {
+      "date": "2026-10-06",
+      "replies": [],
+      "findings": [
+        {
+          "date": "2026-10-06",
+          "page": 1,
+          "text": "Abdominal ultrasound report: gallbladder wall measures 2 mm.",
+          "relevance": "test",
+          "record_ref": "a22b9558-371c-41eb-a60c-6f1dc8b375d2#1",
+          "document_id": "a22b9558-371c-41eb-a60c-6f1dc8b375d2",
+          "prior_visit_id": null,
+          "prior_visit_turn": null
+        }
+      ]
+    },
+    {
+      "date": "2026-10-06",
+      "replies": [],
+      "findings": [
+        {
+          "date": "2026-10-06",
+          "page": 3,
+          "text": "ALT: 34 U/L.",
+          "relevance": "test",
+          "record_ref": "eb82203b-7561-4cae-8fb5-15f03a6c8321#3",
+          "document_id": "eb82203b-7561-4cae-8fb5-15f03a6c8321",
+          "prior_visit_id": null,
+          "prior_visit_turn": null
+        }
+      ]
+    }
+  ]
+}

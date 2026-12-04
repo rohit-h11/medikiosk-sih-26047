@@ -1,7 +1,7 @@
 """
 MediKiosk — Automated Unit and Integration Tests for SOCRATES Dialogue Engine
 Tests:
-1. Red-flag emergency rule screening
+1. Contextual emergency screening
 2. Initial dialogue turn question generation from patient context
 3. SOCRATES slot tracking and anti-repetition across turns
 4. Stopping condition when symptoms are adequately characterized
@@ -13,6 +13,9 @@ Tests:
 import os
 import pytest
 import asyncio
+
+from app.ai.dialogue import llm_client
+from app.core.pipeline import PipelineError
 from app.ai.dialogue import (
     get_next_dialogue_turn,
     start_dialogue,
@@ -30,37 +33,16 @@ from app.ai.dialogue import (
 # 1. Red-Flag Emergency Triage Tests
 # -------------------------------------------------------------
 
-def test_red_flag_detection_cardiovascular():
-    """Crushing chest pain radiating to left arm triggers critical red flag."""
-    text = "I have sudden crushing chest pain radiating to my left arm with cold sweating"
-    alert = scan_text_for_red_flags(text)
-    assert alert is not None
-    assert alert.is_red_flag is True
-    assert alert.severity == "CRITICAL"
-    assert "Cardiovascular" in alert.category
+@pytest.mark.asyncio
+async def test_standalone_screen_rejects_unquoted_evidence(monkeypatch):
+    async def complete(*_):
+        return '{"is_red_flag": true, "evidence": "I am having a seizure."}'
 
-def test_red_flag_detection_stroke():
-    """Facial droop and slurred speech triggers critical stroke alert."""
-    text = "My mother has sudden facial droop and slurred speech"
-    alert = scan_text_for_red_flags(text)
-    assert alert is not None
-    assert alert.is_red_flag is True
-    assert alert.severity == "CRITICAL"
-    assert "Cerebrovascular" in alert.category
+    monkeypatch.setattr(llm_client, "complete_chat", complete)
+    with pytest.raises(PipelineError) as error:
+        await scan_text_for_red_flags("I am feeling tired today.")
+    assert error.value.code == "invalid_alert_evidence"
 
-def test_red_flag_detection_hemorrhage():
-    """Vomiting blood triggers high priority alert."""
-    text = "I am vomiting blood and having black tarry stool"
-    alert = scan_text_for_red_flags(text)
-    assert alert is not None
-    assert alert.is_red_flag is True
-    assert alert.severity == "HIGH"
-
-def test_red_flag_negative_routine():
-    """Routine complaint should not trigger any red flag."""
-    text = "I have had a mild headache since yesterday morning"
-    alert = scan_text_for_red_flags(text)
-    assert alert is None
 
 # -------------------------------------------------------------
 # 2. SOCRATES Dialogue Generation Tests

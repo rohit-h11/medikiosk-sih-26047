@@ -1,0 +1,61 @@
+{
+  "version": 3,
+  "sha256": "6d313f216bf5e34cc4f3610a2f2a7ad64eafcbb45d32c9a4cd94c7f15ff0088f",
+  "filename": "MediKiosk_Project_Overview.pdf",
+  "pageCount": 8,
+  "textPages": 8,
+  "textBudgetExhausted": false,
+  "pagesWithoutText": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "renderedPages": [
+    {
+      "page": 1,
+      "width": 1568,
+      "height": 882,
+      "bytes": 260645,
+      "mime": "image/png",
+      "fileName": "page-001.png"
+    },
+    {
+      "page": 2,
+      "width": 1568,
+      "height": 882,
+      "bytes": 127874,
+      "mime": "image/jpeg",
+      "fileName": "page-002.jpg"
+    },
+    {
+      "page": 4,
+      "width": 1568,
+      "height": 882,
+      "bytes": 129233,
+      "mime": "image/jpeg",
+      "fileName": "page-004.jpg"
+    },
+    {
+      "page": 6,
+      "width": 1568,
+      "height": 882,
+      "bytes": 133692,
+      "mime": "image/jpeg",
+      "fileName": "page-006.jpg"
+    },
+    {
+      "page": 8,
+      "width": 1568,
+      "height": 882,
+      "bytes": 130362,
+      "mime": "image/jpeg",
+      "fileName": "page-008.jpg"
+    }
+  ],
+  "renderBudgetExhausted": false
+}

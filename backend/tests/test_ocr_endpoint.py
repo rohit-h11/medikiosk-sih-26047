@@ -1,24 +1,22 @@
 """
-MediKiosk — OCR Document Endpoint Dedicated Verification Test.
+MediKiosk — Live OCR smoke test with a fresh synthetic patient account.
 Tests all 4 execution paths of POST /api/v1/ocr/process-document:
 1. Blurry image triage rejection (< 20ms).
-2. Clean image extraction, in-memory thumbnailing & vector RAG background ingestion.
+2. Clean image extraction, thumbnailing, and record and search persistence.
 3. Exact SHA-256 duplicate detection (< 8ms).
 4. Visual pHash/dHash duplicate detection under slight image modification (< 8ms).
 """
 
-import sys
 import io
+import os
+import sys
 import time
 from PIL import Image, ImageDraw, ImageEnhance
 from fastapi.testclient import TestClient
 
-# Ensure UTF-8 console output
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="https://testserver")
 
 
 def create_test_prescription(variation: str = "clean") -> bytes:
@@ -49,7 +47,12 @@ def run_tests():
     print("  MediKiosk OCR Single-Endpoint (`/process-document`) Test Suite")
     print("=" * 65)
 
-    test_patient = "PAT-OCR-VERIFY-01"
+    phone = os.environ.get("MEDIKIOSK_TEST_PATIENT_PHONE")
+    password = os.environ.get("MEDIKIOSK_TEST_PATIENT_PASSWORD")
+    if not phone or not password:
+        raise SystemExit("Set MEDIKIOSK_TEST_PATIENT_PHONE and MEDIKIOSK_TEST_PATIENT_PASSWORD for a fresh synthetic account.")
+    login = client.post("/api/v1/auth/patient/login", json={"phone": phone, "password": password})
+    assert login.status_code == 200, "Synthetic patient sign-in failed"
 
     # --- Test 1: Blurry Image Triage ---
     print("\n--- Test 1: Blurry Image Rejection Gate ---")
@@ -58,7 +61,7 @@ def run_tests():
     res1 = client.post(
         "/api/v1/ocr/process-document",
         files={"file": ("blur.webp", blurry_bytes, "image/webp")},
-        data={"patient_id": test_patient, "document_type": "prescription"}
+        data={"document_type": "prescription"}
     )
     t1 = time.perf_counter()
     latency_ms1 = (t1 - t0) * 1000
@@ -72,13 +75,13 @@ def run_tests():
     print("✅ Test 1 Passed: Blurry image caught & rejected immediately without calling LLM!")
 
     # --- Test 2: Clean Image Extraction ---
-    print("\n--- Test 2: Clean Prescription Extraction & Vector RAG offloading ---")
+    print("\n--- Test 2: Clean Prescription Extraction and Save ---")
     clean_bytes = create_test_prescription("clean")
     t0 = time.perf_counter()
     res2 = client.post(
         "/api/v1/ocr/process-document",
         files={"file": ("prescription.webp", clean_bytes, "image/webp")},
-        data={"patient_id": test_patient, "document_type": "prescription"}
+        data={"document_type": "prescription"}
     )
     t1 = time.perf_counter()
     latency_ms2 = (t1 - t0) * 1000
@@ -98,7 +101,7 @@ def run_tests():
     res3 = client.post(
         "/api/v1/ocr/process-document",
         files={"file": ("prescription_same.webp", clean_bytes, "image/webp")},
-        data={"patient_id": test_patient, "document_type": "prescription"}
+        data={"document_type": "prescription"}
     )
     t1 = time.perf_counter()
     latency_ms3 = (t1 - t0) * 1000
@@ -119,7 +122,7 @@ def run_tests():
     res4 = client.post(
         "/api/v1/ocr/process-document",
         files={"file": ("prescription_photo2.webp", dhash_bytes, "image/webp")},
-        data={"patient_id": test_patient, "document_type": "prescription"}
+        data={"document_type": "prescription"}
     )
     t1 = time.perf_counter()
     latency_ms4 = (t1 - t0) * 1000
@@ -139,4 +142,5 @@ def run_tests():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     run_tests()

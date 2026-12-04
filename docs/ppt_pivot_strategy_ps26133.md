@@ -42,15 +42,16 @@ Based on the previous Canva design, here is exactly what needs to change:
 ## 3. Flowcharts (For Canva)
 
 ### A. Patient Talking System (Highlighting JEV)
-*How to explain this to judges: "We don't use slow, hallucination-prone LLMs for life-and-death decisions. We use Jev, a specialized System One AI, to make 100ms structured triage decisions (Emergency/Urgent/Routine) while the conversational LLM runs in the background."*
+*How to explain this to judges: "To prevent false alarms, we first use RAG to instantly pull the patient's longitudinal medical history. Then, we feed both the transcript and context into Jev, our specialized System One AI. This allows Jev to make highly accurate, structured triage decisions (Emergency/Urgent/Routine) in milliseconds, aware of past conditions, while the conversational LLM runs in the background."*
 
 ```mermaid
 flowchart TD
     A([Patient Speaks at Kiosk]) -->|Multilingual Audio| B[Sarvam Saaras ASR]
-    B -->|English Transcript| C{Triage Split}
+    B -->|English Transcript| R1[(RAG: Fetch Patient EHR/Context)]
+    R1 -->|Transcript + Medical History| C{Triage Split}
     
-    %% Jev AI Path (Fast)
-    C -->|Parallel 100ms| D[JEV AI: System One Decision]
+    %% Jev AI Path (Fast & Contextual)
+    C -->|Parallel ~200ms| D[JEV AI: Context-Aware System One Decision]
     D -->|Emergency Detected?| E{Emergency?}
     E -->|YES: 96% Confidence| F[🚨 Auto-Escalate]
     F -->|Twilio/Fast2SMS| G[SMS to Duty Doctor]
@@ -64,7 +65,9 @@ flowchart TD
     K --> L([Kiosk Speaks to Patient])
     
     classDef jev fill:#ff9900,stroke:#333,stroke-width:2px,color:white;
+    classDef rag fill:#3b82f6,stroke:#333,stroke-width:2px,color:white;
     class D,E,F jev;
+    class R1 rag;
 ```
 
 ### B. Dashboard & Medicine Availability System

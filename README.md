@@ -81,8 +81,17 @@ backend/
 | **Authentication** | `/api/v1/auth` | User login, doctor/staff registration, JWT token generation |
 | **Clinical Interview** | `/api/v1/interview` | Adaptive voice/text intake sessions, SOCRATES branching & CCRAS PAS |
 | **Document OCR** | `/api/v1/ocr` | Upload prescriptions/lab reports, run OCR & extract structured JSON |
+| **Patient History** | `/api/v1/patient/history` | Browse documents, search OCR and embeddings, and view private scans |
 | **Clinical Summary & RAG** | `/api/v1/summary` | Generate 30-second FHIR summaries & doctor Q&A assistant |
 | **ABDM Integration** | `/api/v1/abdm` | ABHA OTP verification, patient health ID link & consent records |
+
+### Patient history
+
+Open **My records** from the kiosk profile or visit `/records`. The page shows synthetic sample records until a linked patient signs in.
+
+To enable stored records, apply [the patient history migration](backend/app/patient_history_migration.sql) after the base Supabase schema. Configure the Supabase service-role key on the backend. A Supabase administrator must link each verified patient account by setting its `app_metadata.patient_id` to the corresponding `patients.id`. Use HTTPS for real patient sessions. The existing demo OTP and OCR upload flows need production identity checks before the kiosk handles real patient data.
+
+Run the hybrid and vector-only comparison from `backend` with `python -m pytest tests/test_patient_history_search.py -q -s`. It uses synthetic documents and the local BGE embedding model.
 
 ---
 
@@ -184,10 +193,11 @@ python scripts/health_check.py --no-local     # skip local SQLite/app checks
 python scripts/health_check.py --json         # machine-readable output
 ```
 
-The checker covers Supabase for patient data and retrieval, Gemini for interview
-dialogue and cloud document extraction, Sarvam for speech and translation, and
-the local SQLite, backend, and frontend checks. Gemini checks look up the two model
-IDs without generating content. Sarvam is checked through text translation.
+The checker covers Supabase for patient data and retrieval, FreeLLMAPI for the
+configured interview and OCR routes, Sarvam for speech and translation, and the
+local SQLite, backend, and frontend checks. FreeLLMAPI checks verify that the
+router responds and can list available models. The backend startup checks make
+small text and image requests through the selected routes. Sarvam is checked through text translation.
 A provider without credentials is shown as `SKIPPED`. A failed check returns a
 nonzero exit code. Sarvam HTTP 402 means its organization credit balance is exhausted.
 
@@ -233,14 +243,18 @@ startup checks and the retrieval model loads. The React frontend then starts
 on port 3000. Press `Ctrl + C` to stop both servers.
 
 The required external APIs are Supabase for auth, patient data, document storage,
-and pgvector, Gemini for dialogue and OCR, and Sarvam for speech and translation.
-The startup probes use synthetic text, audio, and an image. They use Gemini quota
-and a small amount of Sarvam credits. The embedding model runs locally and may
-download from Hugging Face the first time it loads.
+and pgvector; FreeLLMAPI as the sole LLM gateway for interview and OCR; and Sarvam
+for speech and translation. Interview uses the `auto:interview-json` chain and OCR
+uses the `auto:vision` chain. Keep only models that support the required structured
+output in those chains, and only image-capable models in `vision`. Startup probes send synthetic text and an image through the configured chains,
+and use a small amount of Sarvam credits. The embedding model runs locally and
+may download from Hugging Face the first time it loads.
 
 If startup stops, read the backend terminal for the failed service and reason.
-Supabase needs the configured document bucket and both retrieval RPCs. Gemini
-needs access to both configured model IDs. Sarvam needs an active credit balance.
+Supabase needs the configured document bucket and both retrieval RPCs. FreeLLMAPI
+needs to be running with enabled, available models in the `interview-json` and
+`vision` chains that support the request formats used by MediKiosk. Sarvam needs
+an active credit balance.
 
 ---
 
@@ -274,7 +288,7 @@ npm run dev:frontend:ready
    * Client-side Web Audio DSP removes fan noise & AC rumble.
    * **Sarvam AI** transcribes the recording and translates the transcript to English when needed.
    * **Supabase pgvector** retrieves prior medical records for that patient.
-   * **Gemini 3.6 Flash** generates the interview response and structured clinical state.
+   * **FreeLLMAPI** selects a model through its reliable route to generate the interview response and structured clinical state.
    * **Sarvam Bulbul:v3 TTS** synthesizes and **speaks the next question back to you out loud**!
    * 4 dynamic touch options appear on screen for one-tap answering.
 5. Tap an option or speak again to continue the intake until the final clinical summary is generated!

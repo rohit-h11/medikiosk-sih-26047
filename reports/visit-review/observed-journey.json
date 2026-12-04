@@ -1,0 +1,15 @@
+{
+  "a": {
+    "opening": "My stomach has been hurting since yesterday.",
+    "question": "In October you described burning after meals. How does today's pain compare with that episode?",
+    "reply": "Last time it burned after meals. This time it's lower down and constant.",
+    "followup": "How strong is the pain right now, from 0 to 10?",
+    "review": "Your visit summary\nDecember 4, 2026\nWhat you told us\n\nMy stomach has been hurting since yesterday.\n\nLower abdomen · Constant\n\nRelevant past records\nEarlier symptoms · October 8, 2026\n\nUpper abdominal burning after meals.\n\nWe asked · In October you described burning after meals. How does today's pain compare with that episode?\n\nYou said · Last time it burned after meals. This time it's lower down and constant.\n\nStill unclear\nWhat makes this pain better or worse is still unclear.\nView details\nSymptom details (SOCRATES)\nWhere you felt it\nLower abdomen\nWhen it began\nYesterday\nHow it felt\nNot established\nWhether it spread\nNot established\nOther symptoms\nNot established\nHow it changed over time\nConstant\nWhat made it better or worse\nNot established\nHow strong it felt\nNot established\nView original record · October 8, 2026 · Page 2\n\nSaved in your medical records\n\nMedical records\nFinish and return to profile"
+  },
+  "b": {
+    "opening": "My stomach has been hurting since yesterday.",
+    "question": "Your last visit note mentions an ultrasound. Were you able to have it done?",
+    "reply": "I had the ultrasound done; I don't know the result.",
+    "followup": "Where exactly do you feel this symptom?"
+  }
+}

@@ -1,0 +1,51 @@
+[
+  {
+    "id": "ec61e5b9-3301-4155-b636-5df9b3514e6a",
+    "date": "2026-09-08",
+    "type": "progress note",
+    "text": "Intermittent upper abdominal burning after meals.",
+    "page": 2
+  },
+  {
+    "id": "9227f439-5eda-4d06-9767-99dc753b3c45",
+    "date": "2026-09-08",
+    "type": "prescription",
+    "text": "Famotidine 20 mg nightly for 14 days.",
+    "page": 1
+  },
+  {
+    "id": "461978ac-5ff4-4565-bdb5-5c261802aab6",
+    "date": "2026-10-03",
+    "type": "medication list",
+    "text": "Famotidine 20 mg nightly listed as active.",
+    "page": 1
+  },
+  {
+    "id": "402f457f-fd3f-4c55-9704-6659537a1717",
+    "date": "2026-10-03",
+    "type": "progress note",
+    "text": "Abdominal ultrasound ordered.",
+    "page": 2
+  },
+  {
+    "id": "14a9f5b1-d827-4c90-b1c2-b527be167abe",
+    "date": "2026-10-06",
+    "type": "imaging report",
+    "text": "Abdominal ultrasound report: gallbladder wall measures 2 mm.",
+    "page": 1
+  },
+  {
+    "id": "4fe735eb-83d5-4d17-a55d-8e0117e59b13",
+    "date": "2026-10-06",
+    "type": "lab report",
+    "text": "ALT: 34 U/L.",
+    "page": 3
+  },
+  {
+    "id": "74a5f51a-7fbf-486e-b8a3-421ffd2dc378",
+    "date": "2026-11-09",
+    "type": "prescription",
+    "text": "Prescription for ankle pain and swelling.",
+    "page": null
+  }
+]

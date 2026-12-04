@@ -44,7 +44,7 @@ class PreIngestionCheckResult(BaseModel):
 
 class DocumentUploadMetadata(BaseModel):
     """Metadata passed alongside raw document uploads."""
-    patient_id: str = Field(..., description="Patient ID (e.g., 'PAT-101' or ABHA ID)")
+    patient_id: str = Field(..., description="Internal patient ID associated with the patient's account")
     session_id: Optional[str] = Field(None, description="Active dialogue session ID if captured during kiosk intake")
     document_type: DocumentType = Field(default=DocumentType.PRESCRIPTION, description="Clinical categorization")
     original_filename: str = Field(default="document.jpg", description="Original client-side filename")

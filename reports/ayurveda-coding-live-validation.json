@@ -1,0 +1,36 @@
+{
+  "guideline_categories": [
+    "treatment_protocol",
+    "treatment_protocol",
+    "treatment_protocol",
+    "treatment_protocol",
+    "treatment_protocol"
+  ],
+  "guideline_titles": [
+    "WHO Benchmark: Promotive, Preventive and Curative Health Interventions (Swasthavritta) — 4. Immediate Red Flags / Discontinuation Protocols",
+    "WHO Benchmark: Panchakarma Procedures, Indications & Strict Contraindications — 4. Immediate Red Flags / Discontinuation Protocols",
+    "WHO Benchmark: Safety, Pharmacovigilance & Herb-Drug Interaction Protocols — 4. Immediate Red Flags / Discontinuation Protocols",
+    "WHO Benchmark: Panchakarma Procedures, Indications & Strict Contraindications — 3. Operative Safety Guidelines",
+    "WHO Benchmark: Promotive, Preventive and Curative Health Interventions (Swasthavritta) — 2. Clinical Indications & Contraindications Matrix"
+  ],
+  "primary_impression": "Amlapitta (Pitta predominant digestive upset)",
+  "assignment": {
+    "status": "verified_mapping",
+    "code": "SM39(EB-4)",
+    "diagnostic_status": "provisional_pending_clinician_review",
+    "reason": "Exact normalized condition-name match",
+    "method": "exact_name",
+    "source": "NATIONAL AYURVEDA MORBIDITY CODES.xls",
+    "source_row": 555,
+    "source_sha256": "544002e8c71406961f672d268b67111851ec772bb108ee37b346c7bf2393f380",
+    "official_names": [
+      "amlapittam",
+      "(a) amlapittam",
+      "अम्लपित्तम्",
+      "Dyspepsia disorder (TM2)"
+    ]
+  },
+  "final_summary": "Patient presents with two weeks of sour belching and a burning sensation in the upper abdomen occurring after spicy meals. The patient identifies this pattern as \"amlapitta\" and reports an irregular appetite but no coating indicative of ama. Sleep is normal, bowel habits are normal, and there are no other reported symptoms. The current Ayurvedic assessment notes a Pitta‑predominant digestive disturbance (burning and sour belching) triggered by spicy foods, with irregular agni. Differentials considered include gastritis, hyperacidity, and general Pitta imbalance. All findings are provisional and await clinician confirmation. No red‑flag emergencies are reported.\n\nVerified NAMASTE mapping (provisional; clinician review required): SM39(EB-4)",
+  "passed": true,
+  "scope": "Synthetic completion through real Groq model and Supabase RPC; no patient or reference data written"
+}

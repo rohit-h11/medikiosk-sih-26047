@@ -1,0 +1,40 @@
+[
+  {
+    "synthetic_patient": "I've had a dry cough for three days and it keeps waking me up. A glass of water helped a little.",
+    "visible": [
+      {
+        "text_chunk": "Do you have any other symptoms such as fever, shortness of breath, or chest pain?"
+      }
+    ],
+    "model_calls": [
+      {
+        "chart_candidates": 0,
+        "next_question": "Do you have any other symptoms such as fever, shortness of breath, or chest pain?",
+        "question_kind": "follow_up",
+        "question_slots": [
+          "associations"
+        ],
+        "conversation_follow_up": null
+      }
+    ]
+  },
+  {
+    "synthetic_patient": "It mainly happens when I lie down at night. I haven't noticed a fever or trouble breathing.",
+    "visible": [
+      {
+        "text_chunk": "I haven't noticed a fever or trouble breathing. On a scale from 0 to 10, how would you rate the intensity of your cough?"
+      }
+    ],
+    "model_calls": [
+      {
+        "chart_candidates": 0,
+        "next_question": "On a scale from 0 to 10, how would you rate the intensity of your cough?",
+        "question_kind": "follow_up",
+        "question_slots": [
+          "severity"
+        ],
+        "conversation_follow_up": null
+      }
+    ]
+  }
+]

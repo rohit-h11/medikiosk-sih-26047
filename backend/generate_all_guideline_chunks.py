@@ -18,22 +18,23 @@ import json
 import time
 from pathlib import Path
 from typing import List, Dict, Any
+from urllib.parse import urljoin
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 import pymupdf as fitz
 from dotenv import load_dotenv
-from google import genai
+import httpx
 
 load_dotenv("backend/.env")
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-if not GEMINI_API_KEY:
-    raise ValueError("GEMINI_API_KEY is not set in backend/.env")
-
-gemini_client = genai.Client(api_key=GEMINI_API_KEY)
-MODEL_NAME = "gemini-3.6-flash"
+FREELLMAPI_BASE_URL = os.getenv("FREELLMAPI_BASE_URL", "http://127.0.0.1:31415").rstrip("/")
+FREELLMAPI_API_KEY = os.getenv("FREELLMAPI_API_KEY", "").strip()
+MODEL_ROUTE = os.getenv("FREELLMAPI_INTERVIEW_MODEL", "auto:interview-json")
+REQUEST_TIMEOUT = float(os.getenv("FREELLMAPI_TIMEOUT_SECONDS", "60"))
+if not FREELLMAPI_API_KEY:
+    raise ValueError("FREELLMAPI_API_KEY is not set in backend/.env")
 
 PROCESSED_DIR = Path("backend/data/processed_chunks")
 PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
@@ -42,14 +43,28 @@ MD_OUT_PATH = PROCESSED_DIR / "clinical_knowledge_base.md"
 JSON_OUT_PATH = PROCESSED_DIR / "clinical_knowledge_chunks.json"
 
 def call_llm_json(prompt: str, max_retries: int = 3) -> Dict[str, Any]:
-    """Calls Gemini 3.6 Flash to extract structured clinical JSON."""
+    """Calls the FreeLLMAPI default chain and parses its JSON response."""
     for attempt in range(max_retries):
         try:
-            resp = gemini_client.models.generate_content(
-                model=MODEL_NAME,
-                contents=prompt
+            response = httpx.post(
+                urljoin(f"{FREELLMAPI_BASE_URL}/", "v1/chat/completions"),
+                headers={
+                    "Authorization": f"Bearer {FREELLMAPI_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": MODEL_ROUTE,
+                    "messages": [
+                        {"role": "system", "content": "Return only valid JSON."},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "max_tokens": 8192,
+                },
+                timeout=REQUEST_TIMEOUT,
             )
-            raw = resp.text.strip()
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            raw = content.strip() if isinstance(content, str) else ""
             # Clean possible markdown code fence wrappers
             if raw.startswith("```"):
                 raw = re.sub(r"^```(?:json)?", "", raw).strip()
@@ -59,7 +74,9 @@ def call_llm_json(prompt: str, max_retries: int = 3) -> Dict[str, Any]:
             if attempt < max_retries - 1:
                 time.sleep(3)
             else:
-                print(f"LLM call failed after {max_retries} attempts: {e}", flush=True)
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                reason = f"HTTP {status}" if status else type(e).__name__
+                print(f"FreeLLMAPI call failed after {max_retries} attempts: {reason}", flush=True)
                 return {}
 
 def process_ccras_prakriti(pdf_path: Path) -> List[Dict[str, Any]]:

@@ -2,7 +2,7 @@
 Fast Local OCR Engine for MediKiosk (Problem Statement 26047).
 Handles PRINTED and LAB_REPORT document types using pytesseract (Tesseract OCR).
 Zero API cost — runs 100% locally. Only called when routing decision is OCR_FAST.
-Handwritten / hybrid documents are always routed to VisionLLMClient (Gemini).
+Handwritten / hybrid documents are always routed to VisionLLMClient (FreeLLMAPI).
 """
 
 import re

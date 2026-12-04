@@ -20,7 +20,7 @@ logger = logging.getLogger("medikiosk.db.kiosk")
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
-DB_PATH = os.path.join(DATA_DIR, "medikiosk.db")
+DB_PATH = os.environ.get("MEDIKIOSK_KIOSK_DB_PATH") or os.path.join(DATA_DIR, "medikiosk.db")
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -103,7 +103,8 @@ init_kiosk_db()
 
 def get_active_kiosk_session(session_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """
-    Retrieves the currently active patient session on the kiosk terminal.
+    Retrieves the current patient session on the kiosk terminal. A specific session ID
+    can also retrieve its completed interview while that patient remains signed in.
     Used by the frontend upon page load or refresh to rehydrate state without localStorage.
     If session_id is provided, retrieves that specific session.
     """
@@ -147,13 +148,13 @@ def get_active_kiosk_session(session_id: Optional[str] = None) -> Optional[Dict[
             "session_id": sid,
             "patient": {
                 "id": session_row["patient_id"],
-                "name": session_row["name"] or "Rohit Hudlikar",
-                "age": session_row["age"] or 24,
-                "gender": session_row["gender"] or "M",
-                "abha_number": session_row["abha_number"] or "91-8824-3942-1092",
-                "phone": session_row["phone"] or "+91 98824 39421",
+                "name": session_row["name"],
+                "age": session_row["age"],
+                "gender": session_row["gender"],
+                "abha_number": session_row["abha_number"] or "",
+                "phone": session_row["phone"],
                 "photo_url": session_row["photo_url"],
-                "prakriti": session_row["prakriti"] or "Pitta-Kapha"
+                "prakriti": session_row["prakriti"]
             },
             "language": session_row["language"] or "hi",
             "status": session_row["status"],
@@ -180,7 +181,8 @@ def create_or_resume_kiosk_session(
         patient_dict["id"] = patient_id
 
     pid = patient_dict.get("id") or patient_id or f"PAT-{uuid.uuid4().hex[:6].upper()}"
-    sid = session_id or f"sess_{uuid.uuid4().hex[:10]}"
+    # Session IDs are also carried inside a signed HttpOnly browser cookie.
+    sid = session_id or f"sess_{uuid.uuid4().hex}"
     now = _utc_now_iso()
 
     with get_db_connection() as conn:
@@ -202,15 +204,18 @@ def create_or_resume_kiosk_session(
             patient_dict.get("name", "Rohit Hudlikar"),
             patient_dict.get("age", 24),
             patient_dict.get("gender", "M"),
-            patient_dict.get("abha_number", "91-8824-3942-1092"),
+            patient_dict.get("abha_number", ""),
             patient_dict.get("phone", "+91 98824 39421"),
             patient_dict.get("photo_url"),
             patient_dict.get("prakriti", "Pitta-Kapha"),
             now
         ))
 
-        # 2. Mark any previous ACTIVE sessions as COMPLETED so terminal has 1 clean active patient
-        conn.execute("UPDATE kiosk_sessions SET status = 'COMPLETED', updated_at = ? WHERE status = 'ACTIVE'", (now,))
+        # 2. Invalidate the previous browser session when a new patient signs in.
+        conn.execute(
+            "UPDATE kiosk_sessions SET status = 'CLOSED', updated_at = ? WHERE status IN ('ACTIVE', 'COMPLETED')",
+            (now,),
+        )
 
         # 3. Insert New Active Session
         conn.execute("""
@@ -222,13 +227,16 @@ def create_or_resume_kiosk_session(
     return get_active_kiosk_session()
 
 def close_kiosk_session(session_id: Optional[str] = None) -> bool:
-    """Marks active kiosk session as completed upon logout or finished intake."""
+    """Invalidates a kiosk auth session on logout without deleting its interview history."""
     now = _utc_now_iso()
     with get_db_connection() as conn:
         if session_id:
-            conn.execute("UPDATE kiosk_sessions SET status = 'COMPLETED', updated_at = ? WHERE session_id = ?", (now, session_id))
+            conn.execute("UPDATE kiosk_sessions SET status = 'CLOSED', updated_at = ? WHERE session_id = ?", (now, session_id))
         else:
-            conn.execute("UPDATE kiosk_sessions SET status = 'COMPLETED', updated_at = ? WHERE status = 'ACTIVE'", (now,))
+            conn.execute(
+                "UPDATE kiosk_sessions SET status = 'CLOSED', updated_at = ? WHERE status IN ('ACTIVE', 'COMPLETED')",
+                (now,),
+            )
     logger.info("Closed active kiosk session.")
     return True
 
@@ -286,12 +294,19 @@ def append_kiosk_message(
     return msg_id
 
 def commit_kiosk_turn(session_id: str, messages: List[Dict[str, Any]], state: Dict[str, Any],
-                      chief_complaint: Optional[str], is_completed: bool, rag_snippets: List[str]) -> None:
+                      chief_complaint: Optional[str], is_completed: bool, rag_snippets: List[str],
+                      *, expected_count: Optional[int] = None, language: Optional[str] = None) -> None:
     """Commit a successful turn together, so failed provider calls leave no partial dialogue."""
     now = _utc_now_iso()
     with get_db_connection() as conn:
-        if not conn.execute("SELECT 1 FROM kiosk_sessions WHERE session_id = ?", (session_id,)).fetchone():
-            raise ValueError("Kiosk session no longer exists")
+        conn.execute("BEGIN IMMEDIATE")
+        session = conn.execute(
+            "SELECT status, turn_count FROM kiosk_sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if not session or session["status"] != "ACTIVE":
+            raise ValueError("Kiosk session is no longer active")
+        if expected_count is not None and session["turn_count"] != expected_count:
+            raise ValueError("An interview turn was already committed")
         count = conn.execute("SELECT COUNT(*) FROM dialogue_messages WHERE session_id = ?", (session_id,)).fetchone()[0]
         for message in messages:
             count += 1
@@ -303,9 +318,23 @@ def commit_kiosk_turn(session_id: str, messages: List[Dict[str, Any]], state: Di
                   message["english"], message.get("slot_tag"), json.dumps(message.get("touch_options", [])), now))
         conn.execute("""
             UPDATE kiosk_sessions SET socrates_state = ?, chief_complaint = ?, rag_snippets = ?,
-                status = ?, turn_count = ?, updated_at = ? WHERE session_id = ?
+                status = ?, turn_count = ?, updated_at = ?, language = COALESCE(?, language)
+            WHERE session_id = ?
         """, (json.dumps(state), chief_complaint, json.dumps(rag_snippets),
-              "COMPLETED" if is_completed else "ACTIVE", count, now, session_id))
+              "COMPLETED" if is_completed else "ACTIVE", count, now, language, session_id))
+
+
+def clear_pending_review(patient_id: str, session_id: str) -> None:
+    with get_db_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""
+            SELECT socrates_state FROM kiosk_sessions WHERE patient_id = ? AND session_id = ?
+        """, (patient_id, session_id)).fetchone()
+        if row:
+            state = json.loads(row["socrates_state"] or "{}")
+            if state.pop("_pending_review", None) is not None:
+                conn.execute("UPDATE kiosk_sessions SET socrates_state = ? WHERE session_id = ?",
+                             (json.dumps(state), session_id))
 
 
 def update_kiosk_session_state(

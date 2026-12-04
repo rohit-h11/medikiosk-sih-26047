@@ -1,0 +1,24 @@
+{
+  "clinical_status": "200/206 successful paginated GET",
+  "clinical_range": "0-999/2978",
+  "clinical_count": 2978,
+  "domains": {
+    "prakriti_assessment": 22,
+    "ayurveda": 2931,
+    "allopathy": 25
+  },
+  "chunk_ids_equal_local_cache": true,
+  "patient_status": 200,
+  "patient_range": "0-3/4",
+  "patient_categories": {
+    "clinical_summary": 2,
+    "ayurvedic_assessment": 2
+  },
+  "logged_patient_records_present": [
+    "f5a84d0a-bfe7-4675-9073-dcf3592800db",
+    "0cc7b38b-65bb-4e60-9dac-1ea0617f7ab9",
+    "ad15a6d0-cc4f-430d-b1dc-37ea4acbbda5",
+    "eea3dc7b-c9fc-4a17-b469-75ba23c071d6"
+  ],
+  "live_vector_sample_max_absolute_difference": 1.079101563661311e-08
+}

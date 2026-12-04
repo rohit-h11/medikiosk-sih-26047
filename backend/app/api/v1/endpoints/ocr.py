@@ -1,20 +1,20 @@
 """
 MediKiosk — Document Ingestion & Multimodal Vision LLM Digitization Endpoint.
 Single unified endpoint for direct WebP upload, SHA-256 + Perceptual dHash deduplication,
-quality triage, Gemini 3.6 Flash Vision OCR, in-memory thumbnailing, Supabase Storage archiving,
+quality triage, FreeLLMAPI vision OCR, in-memory thumbnailing, Supabase Storage archiving,
 and pgvector RAG ingestion.
 """
 
-import hashlib
-import json
+import asyncio
 import uuid
 import logging
 from typing import Optional, Dict, Any, List
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from app.db import get_supabase_client
 from app.core.document_storage import DEFAULT_BUCKET
+from app.core.kiosk_auth import require_kiosk_session
 from app.ai.ocr import (
     extract_document_data,
     generate_thumbnail_webp,
@@ -24,12 +24,11 @@ import numpy as np
 from app.ai.ocr.pre_ingestion_gate import (
     compute_sha256,
     compute_dual_perceptual_hashes,
-    compute_perceptual_dhash,
-    compute_perceptual_phash,
     is_perceptual_duplicate,
     check_existing_duplicates
 )
 from app.ai.rag.inserter import ingest_ocr_payload_async
+from app.ai.rag.history_quality import history_id
 
 logger = logging.getLogger("medikiosk.api.ocr")
 router = APIRouter(prefix="/ocr", tags=["Document Ingestion & Vision OCR"])
@@ -57,17 +56,34 @@ _patient_doc_cache: Dict[str, List[Dict[str, Any]]] = {}
 @router.post(
     "/process-document",
     response_model=ProcessDocResponse,
-    summary="Direct WebP/JPEG upload, 30ms Blur/Glare Triage Gate, Vision OCR & Async pgvector Embedding",
+    summary="Scan and save a document to the patient's records",
     status_code=status.HTTP_200_OK
 )
 @router.post("/process", response_model=ProcessDocResponse, status_code=status.HTTP_200_OK)
-async def process_document(
-    background_tasks: BackgroundTasks,
+async def upload_document(
+    request: Request,
     file: UploadFile = File(..., description="Raw or compressed document image (WebP/JPEG/PNG)"),
-    patient_id: str = Form(..., description="Patient ID / ABHA ID"),
+    patient_id: Optional[str] = Form(None, description="Internal patient ID from the authenticated patient profile"),
     session_id: Optional[str] = Form(None, description="Kiosk session ID"),
     document_type: Optional[str] = Form(None, description="Optional. If omitted, Vision AI auto-classifies as prescription, lab_report, or ayurvedic_prescription"),
     bypass_duplicate_check: bool = Form(False, description="Set to true to force OCR re-execution")
+) -> ProcessDocResponse:
+    signed_in = require_kiosk_session(request)
+    owner = signed_in["patient"]["id"]
+    if patient_id is not None and patient_id != owner:
+        raise HTTPException(status_code=403, detail="This upload must belong to the signed-in patient.")
+    return await process_document(
+        file=file, patient_id=owner, session_id=session_id if session_id == signed_in["session_id"] else None,
+        document_type=document_type, bypass_duplicate_check=bypass_duplicate_check,
+    )
+
+
+async def process_document(
+    file: UploadFile,
+    patient_id: str,
+    session_id: Optional[str] = None,
+    document_type: Optional[str] = None,
+    bypass_duplicate_check: bool = False,
 ) -> ProcessDocResponse:
     """
     Unified Single-Endpoint Architecture (Option A: Cropped Master Archival):
@@ -78,12 +94,11 @@ async def process_document(
        - Returns existing stored record & extracted JSON immediately if duplicate.
     2. Quality Triage Gate (< 10 ms):
        - Rejects motion blur, out-of-focus, washed-out, or heavily glared images.
-    3. Multimodal Vision LLM Extraction (Gemini 3.6 Flash / Fallback):
+    3. Multimodal Vision LLM Extraction (FreeLLMAPI reliable route):
        - Dual Allopathy + AYUSH entity extraction & Namaste coding in ~1.2s.
     4. Image Normalization & Storage (< 10 ms) [Option A]:
        - Perspective dewarps, deskews, crops to document boundary, and archives cropped master WebP + 300px thumbnail.
-    5. Asynchronous Vector Ingestion (Background Offloading):
-       - Generates 384-dim clinical embeddings and inserts into pgvector.
+    5. Save the source, extraction, and search data before reporting completion.
     """
     try:
         file_bytes = await file.read()
@@ -101,7 +116,7 @@ async def process_document(
             dhash_val, phash_val = None, None
 
         # Fast Path 1: Check in-memory patient cache (SHA-256, Visual dHash & pHash)
-        patient_cached_docs = _patient_doc_cache.get(patient_id, [])
+        patient_cached_docs = [] if bypass_duplicate_check else _patient_doc_cache.get(patient_id, [])
         for cached in patient_cached_docs:
             is_exact = (cached.get("sha256") == file_hash)
             is_dhash = (dhash_val and cached.get("dhash") and is_perceptual_duplicate(cached.get("dhash"), dhash_val, max_distance=5))
@@ -136,7 +151,7 @@ async def process_document(
         except Exception as e:
             logger.warning(f"Could not connect to Supabase: {e}")
 
-        if supabase:
+        if supabase and not bypass_duplicate_check:
             try:
                 is_db_dup, db_dup_reason, existing_doc_id = check_existing_duplicates(
                     patient_id=patient_id,
@@ -144,25 +159,31 @@ async def process_document(
                     dhash_fingerprint=dhash_val,
                     phash_fingerprint=phash_val,
                     document_type=document_type,
-                    supabase_client=supabase
+                    supabase_client=supabase,
+                    completed_only=True,
                 )
 
                 if is_db_dup and existing_doc_id:
                     logger.info(f"Duplicate document detected in database ({db_dup_reason}) for patient {patient_id} (doc_id: {existing_doc_id}).")
                     existing_doc = supabase.table("patient_medical_documents") \
                         .select("file_path_processed, file_path_thumbnail") \
+                        .eq("patient_id", patient_id) \
                         .eq("id", existing_doc_id) \
                         .single() \
                         .execute()
 
                     existing_extraction = supabase.table("document_ocr_extractions") \
                         .select("structured_data") \
+                        .eq("patient_id", patient_id) \
                         .eq("document_id", existing_doc_id) \
                         .execute()
 
                     cached_json = existing_extraction.data[0]["structured_data"] if existing_extraction.data else {}
                     master_p = existing_doc.data.get("file_path_processed") if existing_doc.data else None
                     thumb_p = existing_doc.data.get("file_path_thumbnail") if existing_doc.data else None
+
+                    if not cached_json or not master_p or not thumb_p:
+                        raise ValueError("The duplicate record is missing its extraction or file paths")
 
                     # Cache in memory
                     _patient_doc_cache.setdefault(patient_id, []).append({
@@ -196,7 +217,7 @@ async def process_document(
             patient_id=patient_id
         )
 
-        if extraction_result.get("retake_required") or not extraction_result.get("success"):
+        if extraction_result.get("retake_required"):
             return ProcessDocResponse(
                 status="quality_rejected",
                 retake_required=True,
@@ -205,8 +226,9 @@ async def process_document(
                 message=extraction_result.get("message", "Document is too blurry or unreadable. Please hold steady and retake.")
             )
 
-        extracted_json = extraction_result.get("extracted_data") or {}
-        logger.info(f"🔬 GEMINI EXTRACTED DATA: {json.dumps(extracted_json, indent=2, default=str)}")
+        extracted_json = extraction_result.get("extracted_data")
+        if not extraction_result.get("success") or not extracted_json:
+            raise HTTPException(status_code=502, detail="The document could not be read. Please retry the scan.")
 
         # ── AUTO-DETECT DOCUMENT TYPE IF NOT PROVIDED ─────────────────────────
         resolved_doc_type = document_type
@@ -235,10 +257,59 @@ async def process_document(
             master_bytes = file_bytes
             thumb_bytes = generate_thumbnail_webp(file_bytes, max_dim=300, quality=75)
 
-        # ── 4. STORAGE PATH HIERARCHY & MEMORY CACHE ───────────────────────────
-        doc_id = str(uuid.uuid4())
-        master_path = f"{patient_id}/{resolved_doc_type}/{doc_id}.webp"
-        thumb_path = f"{patient_id}/{resolved_doc_type}/{doc_id}_thumb.webp"
+        # An exact retry resumes the same document and search entries after partial saves.
+        doc_id = (
+            str(uuid.uuid4()) if bypass_duplicate_check
+            else history_id(patient_id, "ocr-upload", file_hash, document_type or "")
+        )
+        master_path = f"{patient_id}/ocr/{doc_id}.webp"
+        thumb_path = f"{patient_id}/ocr/{doc_id}_thumb.webp"
+        quality_score = extraction_result.get("quality_score", 100.0)
+
+        def save_source_and_extraction():
+            storage = supabase.storage.from_(DEFAULT_BUCKET)
+            options = {"content-type": "image/webp", "upsert": "true"}
+            storage.upload(master_path, master_bytes, options)
+            storage.upload(thumb_path, thumb_bytes, options)
+            supabase.table("patient_medical_documents").upsert({
+                "id": doc_id,
+                "patient_id": patient_id,
+                "session_id": session_id,
+                "document_type": resolved_doc_type,
+                "storage_bucket": DEFAULT_BUCKET,
+                "file_path_processed": master_path,
+                "file_path_thumbnail": thumb_path,
+                "mime_type": "image/webp",
+                "file_size_bytes": len(master_bytes),
+                "file_hash_sha256": file_hash,
+                "perceptual_hash_dhash": dhash_val,
+                "perceptual_hash_phash": phash_val,
+                "quality_score": quality_score,
+                "ocr_status": "pending",
+            }, on_conflict="id", ignore_duplicates=True).execute()
+            supabase.table("document_ocr_extractions").upsert({
+                "id": doc_id,
+                "document_id": doc_id,
+                "patient_id": patient_id,
+                "raw_extracted_text": extracted_json.get("raw_extracted_text") or "",
+                "structured_data": extracted_json,
+            }, on_conflict="id").execute()
+
+        if not supabase:
+            raise HTTPException(status_code=503, detail="The scan could not be saved. Please retry.")
+        try:
+            await asyncio.to_thread(save_source_and_extraction)
+            await ingest_ocr_payload_async(
+                payload=extraction_result, patient_id_override=patient_id, document_id=doc_id,
+            )
+            update = await asyncio.to_thread(lambda: supabase.table("patient_medical_documents").update({
+                "ocr_status": "completed", "document_type": resolved_doc_type, "quality_score": quality_score,
+            }).eq("patient_id", patient_id).eq("id", doc_id).execute())
+            if not update.data:
+                raise RuntimeError("The saved document could not be marked complete")
+        except Exception:
+            logger.exception("Could not save document scan")
+            raise HTTPException(status_code=503, detail="The scan could not be saved. Please retry.") from None
 
         _patient_doc_cache.setdefault(patient_id, []).append({
             "doc_id": doc_id,
@@ -247,80 +318,8 @@ async def process_document(
             "phash": phash_val,
             "file_path": master_path,
             "file_path_thumb": thumb_path,
-            "extracted_data": extracted_json
+            "extracted_data": extracted_json,
         })
-
-        # ── 5. POSTGRESQL METADATA INSERTION ──────────────────────────────────
-        if supabase:
-            try:
-                supabase.table("patient_medical_documents").insert({
-                    "id": doc_id,
-                    "patient_id": patient_id,
-                    "session_id": session_id,
-                    "document_type": resolved_doc_type,
-                    "storage_bucket": DEFAULT_BUCKET,
-                    "file_path_processed": master_path,
-                    "file_path_thumbnail": thumb_path,
-                    "mime_type": "image/webp",
-                    "file_size_bytes": len(master_bytes),
-                    "file_hash_sha256": file_hash,
-                    "perceptual_hash_dhash": dhash_val,
-                    "perceptual_hash_phash": phash_val,
-                    "quality_score": extraction_result.get("quality_score", 100.0),
-                    "ocr_status": "completed"
-                }).execute()
-
-                supabase.table("document_ocr_extractions").insert({
-                    "document_id": doc_id,
-                    "patient_id": patient_id,
-                    "raw_extracted_text": extracted_json.get("raw_extracted_text", "Document digitized successfully."),
-                    "structured_data": extracted_json
-                }).execute()
-            except Exception as persist_err:
-                logger.error(f"Failed to insert document records to Supabase: {persist_err}")
-
-        # ── 6. NON-BLOCKING BACKGROUND TASKS (STORAGE UPLOAD + RAG INGESTION) ──
-        async def run_background_pipeline(
-            sb,
-            m_path: str,
-            m_bytes: bytes,
-            t_path: str,
-            t_bytes: bytes,
-            d_id: str,
-            p_id: str,
-            ext_res: Dict[str, Any]
-        ):
-            if sb:
-                try:
-                    storage = sb.storage.from_(DEFAULT_BUCKET)
-                    storage.upload(m_path, m_bytes, {"content-type": "image/webp"})
-                    storage.upload(t_path, t_bytes, {"content-type": "image/webp"})
-                    logger.info(f"Uploaded cropped master & thumbnail to Supabase storage for doc {d_id}")
-                except Exception as upload_err:
-                    logger.warning(f"Background storage upload note for {d_id}: {upload_err}")
-
-            try:
-                # Ingest findings into patient_structured_vectors via RAG pipeline
-                inserted_count = await ingest_ocr_payload_async(
-                    payload=ext_res,
-                    patient_id_override=p_id,
-                    document_id=d_id
-                )
-                logger.info("Saved %s useful RAG chunks for doc %s", inserted_count, d_id)
-            except Exception as rag_err:
-                logger.warning(f"Background RAG ingestion note for {d_id}: {rag_err}")
-
-        background_tasks.add_task(
-            run_background_pipeline,
-            supabase,
-            master_path,
-            master_bytes,
-            thumb_path,
-            thumb_bytes,
-            doc_id,
-            patient_id,
-            extraction_result
-        )
 
         return ProcessDocResponse(
             status="completed",
@@ -330,9 +329,9 @@ async def process_document(
             file_path_thumb=thumb_path,
             is_duplicate=False,
             duplicate_type=None,
-            quality_score=extraction_result.get("quality_score", 100.0),
+            quality_score=quality_score,
             extracted_data=extracted_json,
-            message="Prescription successfully digitized and embedded in clinical RAG."
+            message="The document was scanned and saved."
         )
 
     except HTTPException:
@@ -341,5 +340,5 @@ async def process_document(
         logger.error(f"OCR Processing failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"OCR Extraction failed: {str(e)}"
-        )
+            detail="The document scan could not be completed. Please retry."
+        ) from None

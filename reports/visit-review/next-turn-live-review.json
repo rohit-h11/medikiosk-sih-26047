@@ -1,0 +1,179 @@
+{
+  "date": "2026-12-04",
+  "language": "en",
+  "view": {
+    "story": [
+      "lower abdomen",
+      "dull ache",
+      "constant"
+    ],
+    "labels": {
+      "page": "Page",
+      "asked": "We asked",
+      "saved": "Saved in your medical records",
+      "title": "Your visit summary",
+      "today": "What you told us",
+      "finish": "Finish and return to profile",
+      "source": "View original record",
+      "urgent": "Urgent instructions",
+      "concern": "What you wanted addressed",
+      "details": "View details",
+      "history": "Relevant past records",
+      "records": "Medical records",
+      "unclear": "Still unclear",
+      "undated": "Date unavailable",
+      "you_said": "You said",
+      "prior_visit": "View earlier visit",
+      "test_result": "Result in your records",
+      "empty_history": "No past record was identified as relevant to this visit.",
+      "empty_unclear": "No additional gaps were noted during the interview.",
+      "missing_fields": "Details that were not established",
+      "not_established": "Not established",
+      "prior_statement": "You told us at that visit",
+      "symptom_details": "Symptom details (SOCRATES)",
+      "see_symptom_details": "See the symptom details below."
+    },
+    "reason": "My stomach pain has come back, and I want to know if it is the same problem.",
+    "urgent": null,
+    "missing": [],
+    "concerns": [
+      "I don't know either result."
+    ],
+    "symptoms": [
+      {
+        "label": "Where you felt it",
+        "value": "lower abdomen"
+      },
+      {
+        "label": "When it began",
+        "value": "yesterday"
+      },
+      {
+        "label": "How it felt",
+        "value": "dull ache"
+      },
+      {
+        "label": "Whether it spread",
+        "value": "Patient unsure"
+      },
+      {
+        "label": "Other symptoms",
+        "value": "nausea"
+      },
+      {
+        "label": "How it changed over time",
+        "value": "constant"
+      },
+      {
+        "label": "What made it better or worse",
+        "value": "A heating pad helped a little"
+      },
+      {
+        "label": "How strong it felt",
+        "value": "6 out of 10"
+      }
+    ],
+    "statements": [
+      {
+        "text": "In my lower abdomen. A heating pad helped a little. The September famotidine helped then. I finished the 14-day course and haven't taken it since.",
+        "question": null
+      },
+      {
+        "text": "I'm not sure whether it spreads.",
+        "question": null
+      },
+      {
+        "text": "Six out of ten.",
+        "question": "On a scale of 0 to 10, how would you rate your abdominal pain right now?"
+      },
+      {
+        "text": "I had the ultrasound done in October and had blood drawn that same day. I don't know either result.",
+        "question": null
+      }
+    ],
+    "unresolved": [
+      "Blood work results beyond ALT level"
+    ],
+    "past_records": [
+      {
+        "date": "2026-09-08",
+        "topic": "Earlier symptoms",
+        "replies": [
+          {
+            "answer": "Yes, it burned higher up after meals then. This time it started yesterday. It is lower down, feels like a dull ache, and has been constant. I feel nauseated, but I haven't vomited.",
+            "question": "Whether this is the same problem as before will depend on comparing your current symptoms with your previous medical history, which we are now discussing. To help understand if this is similar to what you experienced in September, was your previous pain also a burning sensation in your upper abdomen after meals?",
+            "test_result": null
+          }
+        ],
+        "findings": [
+          {
+            "page": 2,
+            "text": "Intermittent upper abdominal burning after meals.",
+            "document_id": "ec61e5b9-3301-4155-b636-5df9b3514e6a",
+            "prior_visit_id": null
+          }
+        ]
+      },
+      {
+        "date": "2026-10-06",
+        "topic": "Test and follow-up",
+        "replies": [],
+        "findings": [
+          {
+            "page": 1,
+            "text": "Abdominal ultrasound report: gallbladder wall measures 2 mm.",
+            "document_id": "14a9f5b1-d827-4c90-b1c2-b527be167abe",
+            "prior_visit_id": null
+          }
+        ]
+      },
+      {
+        "date": "2026-10-06",
+        "topic": "Test and follow-up",
+        "replies": [],
+        "findings": [
+          {
+            "page": 3,
+            "text": "ALT: 34 U/L.",
+            "document_id": "4fe735eb-83d5-4d17-a55d-8e0117e59b13",
+            "prior_visit_id": null
+          }
+        ]
+      }
+    ],
+    "symptom_details": [
+      {
+        "label": "Where you felt it",
+        "value": "lower abdomen"
+      },
+      {
+        "label": "When it began",
+        "value": "yesterday"
+      },
+      {
+        "label": "How it felt",
+        "value": "dull ache"
+      },
+      {
+        "label": "Whether it spread",
+        "value": "Patient unsure"
+      },
+      {
+        "label": "Other symptoms",
+        "value": "nausea"
+      },
+      {
+        "label": "How it changed over time",
+        "value": "constant"
+      },
+      {
+        "label": "What made it better or worse",
+        "value": "A heating pad helped a little"
+      },
+      {
+        "label": "How strong it felt",
+        "value": "6 out of 10"
+      }
+    ]
+  }
+}

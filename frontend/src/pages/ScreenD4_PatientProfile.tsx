@@ -5,8 +5,7 @@
  */
 
 import React, { useState } from 'react';
-import { ArrowLeft, Edit3, UploadCloud, MessageSquare, CheckCircle, ShieldCheck } from 'lucide-react';
-import { AbdmLogo } from '@/assets/AbdmLogo';
+import { ArrowLeft, Edit3, UploadCloud, MessageSquare, CheckCircle, UserRound } from 'lucide-react';
 import { useTranslation } from '@/hooks/useTranslation';
 import { AbhaProfile } from '@/types/abha';
 import '@/styles/screen_d4_figma.css';
@@ -31,12 +30,11 @@ export const ScreenD4_PatientProfile: React.FC<ScreenD4Props> = ({
   const { t } = useTranslation();
   const [imgError, setImgError] = useState(false);
 
-  // Active patient data from Supabase
-  const patientName = profile?.name || 'Ayushman Beneficiary';
-  const abhaNumber = profile?.abhaNumber || '91-8824-3942-1092';
-  const abhaAddress = profile?.abhaAddress || 'beneficiary@abdm';
+  // Active patient data from the signed-in patient account.
+  const patientName = profile?.name || 'Patient';
+  const abhaNumber = profile?.abhaNumber?.trim();
+  const abhaAddress = profile?.abhaAddress?.trim();
   const photoUrl = profile?.photoUrl;
-  const recordsCount = profile?.recordsCount ?? 8;
   const documentsCount = profile?.documentsCount ?? 0;
 
 
@@ -61,7 +59,7 @@ export const ScreenD4_PatientProfile: React.FC<ScreenD4Props> = ({
         </div>
 
         <div className="figma-d4-abdm-wrapper">
-          <AbdmLogo size={64} />
+          <UserRound size={34} color="#16a34a" aria-label="Patient account" />
         </div>
       </header>
 
@@ -104,16 +102,21 @@ export const ScreenD4_PatientProfile: React.FC<ScreenD4Props> = ({
             )}
           </div>
 
-          {/* 4. PATIENT NAME & VERIFIED ABHA DETAILS */}
+          {/* 4. PATIENT NAME & ACCOUNT DETAILS */}
           <h1 className="figma-d4-name">{patientName}</h1>
           <div className="figma-d4-abha-tag">
-            <span className="figma-d4-badge">
-              <ShieldCheck size={15} /> ABDM Verified
-            </span>
-            <span>•</span>
-            <span>ABHA: {abhaNumber}</span>
-            <span>•</span>
-            <span>{abhaAddress}</span>
+            {abhaNumber || abhaAddress ? (
+              <>
+                <span className="figma-d4-badge">ABHA profile</span>
+                {abhaNumber && <><span>•</span><span>ABHA ID: {abhaNumber}</span></>}
+                {abhaAddress && <><span>•</span><span>{abhaAddress}</span></>}
+              </>
+            ) : (
+              <>
+                <span className="figma-d4-badge">MediKiosk account</span>
+                {profile?.mobile && <><span>•</span><span>{profile.mobile}</span></>}
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -123,16 +126,13 @@ export const ScreenD4_PatientProfile: React.FC<ScreenD4Props> = ({
         {/* Row 1: My records */}
         <div
           className="figma-d4-action-item"
-          onClick={onViewRecords || (() => alert(`Viewing ${recordsCount} medical history records for ${patientName}`))}
+          onClick={onViewRecords}
         >
           <div className="figma-d4-action-content">
             <div className="figma-d4-action-iconbox">
               <Edit3 size={24} color="#1E1E1E" strokeWidth={2.2} />
             </div>
             <span className="figma-d4-action-title">{t('my_records')}</span>
-            <span className="figma-d4-action-subtitle">
-              {recordsCount} {t('records_suffix')}
-            </span>
           </div>
           <div className="figma-d4-action-line" />
         </div>

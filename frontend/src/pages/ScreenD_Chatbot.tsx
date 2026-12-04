@@ -1,16 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowUp, Mic, Loader2, Volume2, CheckCircle2, AlertTriangle, FileText, Globe, ChevronDown } from 'lucide-react';
+import { ArrowUp, Mic, AlertTriangle, FileText, Globe, ChevronDown } from 'lucide-react';
 import { useTranslation } from '@/hooks/useTranslation';
 import { usePushToTalk } from '@/hooks/usePushToTalk';
 import { AbdmLogo } from '@/assets/AbdmLogo';
+import { LoadingIndicator } from '@/components/LoadingIndicator';
 import { AbhaProfile } from '@/types/abha';
 import '@/styles/screen_d_chatbot.css';
 
 interface ChatMessage {
   id: string;
   role: 'assistant' | 'patient';
-  title?: string;
   text: string;
   textEnglish?: string;
   audioBase64?: string;
@@ -24,48 +24,18 @@ interface TouchOptionItem {
   value: string;
 }
 
-const renderFormattedSummary = (content: string) => {
-  const lines = content.split('\n');
-  return lines.map((line, idx) => {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      return <div key={idx} style={{ height: '8px' }} />;
-    }
-    if (trimmed.startsWith('###') || trimmed.startsWith('##')) {
-      const headerText = trimmed.replace(/^#+\s*/, '');
-      return (
-        <h4 key={idx} style={{ color: '#0f766e', fontWeight: 700, margin: '14px 0 4px 0', fontSize: '15px' }}>
-          {headerText}
-        </h4>
-      );
-    }
-    const boldParts = trimmed.split(/(\*\*.*?\*\*)/g);
-    const isBullet = trimmed.startsWith('•') || trimmed.startsWith('-');
-    return (
-      <div key={idx} style={{ marginLeft: isBullet ? '12px' : '0', marginBottom: '3px' }}>
-        {boldParts.map((part, pIdx) => {
-          if (part.startsWith('**') && part.endsWith('**')) {
-            return <strong key={pIdx} style={{ color: '#0f172a' }}>{part.slice(2, -2)}</strong>;
-          }
-          return <span key={pIdx}>{part}</span>;
-        })}
-      </div>
-    );
-  });
-};
-
 interface ScreenD_ChatbotProps {
   profile?: AbhaProfile | null;
   attachedDocument?: any;
   onBack?: () => void;
-  onFinish?: (summary: string) => void;
+  onAuthExpired?: () => void;
 }
 
 export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
   profile,
   attachedDocument,
   onBack,
-  onFinish,
+  onAuthExpired,
 }) => {
   const navigate = useNavigate();
   const { t, language, setLanguage, supportedLanguages } = useTranslation();
@@ -74,8 +44,8 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
   const [isLangMenuOpen, setIsLangMenuOpen] = useState<boolean>(false);
 
   // Patient identification from active session
-  const [activeSessionId, setActiveSessionId] = useState<string>(() => `sess_${Math.random().toString(36).substring(2, 10)}`);
-  const patientId = profile?.abhaNumber || 'PAT-ROHIT-01';
+  const [activeSessionId, setActiveSessionId] = useState('');
+  const patientId = profile?.patientId || '';
 
   // Active language object for header display
   const currentLangObj = supportedLanguages.find((l) => l.code === language) || {
@@ -89,57 +59,88 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
     {
       id: 'msg_welcome',
       role: 'assistant',
-      title: t('chatbot_hello'),
-      text: t('chatbot_how_help'),
+      text: '',
     },
   ]);
+  const [isHydratingConversation, setIsHydratingConversation] = useState(true);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const conversationBlocked = isHydratingConversation || restoreFailed;
 
   // Rehydrate full dialogue history and active patient from Kiosk DB on page mount / refresh
   useEffect(() => {
+    const controller = new AbortController();
     const hydrateFromKioskDb = async () => {
       try {
-        const res = await fetch('/api/v1/kiosk/session');
-        if (res.ok) {
-          const data = await res.json();
-          if (data.authenticated) {
-            if (data.session_id) {
-              setActiveSessionId(data.session_id);
-            }
-            if (data.messages && data.messages.length > 0) {
-              setMessages(
-                data.messages.map((m: any) => ({
-                  id: m.id,
-                  role: m.role,
-                  text: m.text,
-                  textEnglish: m.textEnglish,
-                  audioBase64: m.audioBase64,
-                }))
-              );
+        const res = await fetch('/api/v1/kiosk/session', { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (res.status === 401) {
+          onAuthExpired?.();
+          return;
+        }
+        if (!res.ok) throw new Error('Interview restore request failed');
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (data.authenticated === false) {
+          onAuthExpired?.();
+          return;
+        }
+        if (data.authenticated !== true || !data.session_id || !Array.isArray(data.messages)) {
+          throw new Error('Incomplete interview history');
+        }
+        if (data.status === 'COMPLETED') {
+          setIsCompleted(true);
+          if (data.urgent_message) setRedFlagWarning(data.urgent_message);
+          if (data.review_id && !data.urgent_message) {
+            navigate(`/consultation/review/${data.review_id}`, { replace: true });
+            return;
+          }
+          setReviewId(data.review_id || null);
+          setReviewSaved(Boolean(data.review_id && !data.pending_review));
+          setSaveFailed(Boolean(data.pending_review));
+        }
+        setActiveSessionId(data.session_id);
+        if (data.messages.length > 0) {
+          setMessages(
+            data.messages.map((m: any) => ({
+              id: m.id,
+              role: m.role,
+              text: m.text,
+              textEnglish: m.textEnglish,
+              audioBase64: m.audioBase64,
+            }))
+          );
 
-              // Restore question-specific touch options from last assistant message
-              const lastBotMsg = [...data.messages].reverse().find(
-                (m: any) => m.role === 'assistant' && Array.isArray(m.touch_options) && m.touch_options.length > 0
-              );
-              if (lastBotMsg && lastBotMsg.touch_options.length > 0) {
-                setPills(
-                  lastBotMsg.touch_options.slice(0, 4).map((opt: any) => ({
-                    id: opt.id,
-                    title: opt.label || opt.value,
-                    subtitle: opt.slot_tag || t('chatbot_symptom_tag'),
-                    value: opt.value || opt.label,
-                  }))
-                );
-              }
-            }
+          // Restore question-specific touch options from last assistant message
+          const lastBotMsg = [...data.messages].reverse().find(
+            (m: any) => m.role === 'assistant'
+          );
+          if (lastBotMsg) {
+            setPills(
+              (lastBotMsg.touch_options || []).slice(0, 4).map((opt: any) => ({
+                id: opt.id,
+                title: opt.label || opt.value,
+                value: opt.value || opt.label,
+              }))
+            );
           }
         }
-      } catch (err) {
-        console.warn('Could not rehydrate kiosk session from DB:', err);
+      } catch {
+        if (!controller.signal.aborted) setRestoreFailed(true);
+      } finally {
+        if (!controller.signal.aborted) setIsHydratingConversation(false);
       }
     };
 
     hydrateFromKioskDb();
-  }, [t]);
+    return () => controller.abort();
+  }, [navigate, onAuthExpired, restoreAttempt]);
+
+  const retryRestore = () => {
+    setRestoreFailed(false);
+    setIsHydratingConversation(true);
+    setRestoreAttempt(attempt => attempt + 1);
+  };
 
   // Dynamic touch pills
   const [pills, setPills] = useState<TouchOptionItem[]>(() => [
@@ -165,7 +166,10 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
   const [inputMessage, setInputMessage] = useState<string>('');
   const [isProcessingTurn, setIsProcessingTurn] = useState<boolean>(false);
   const [isCompleted, setIsCompleted] = useState<boolean>(false);
-  const [clinicalSummary, setClinicalSummary] = useState<string | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [reviewSaved, setReviewSaved] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [isSavingSummary, setIsSavingSummary] = useState(false);
   const [redFlagWarning, setRedFlagWarning] = useState<string | null>(null);
 
   // Audio queue & player ref for continuous streaming Sarvam voice playback (<700ms TTFA)
@@ -238,7 +242,11 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
 
   // Central Server-Sent Events (SSE) streaming turn dispatcher
   const submitTurn = async (audioBlob?: Blob, textInput?: string, optionId?: string) => {
-    if (isProcessingTurn || isCompleted) return;
+    if (isProcessingTurn || isCompleted || conversationBlocked) return;
+    if (!patientId || !activeSessionId) {
+      setTurnError('Your patient session is missing. Please sign in again before continuing.');
+      return;
+    }
     setIsProcessingTurn(true);
     setTurnError(null);
 
@@ -252,6 +260,9 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
     setMessages((prev) => [...prev, { id: userMsgId, role: 'patient', text: tempUserText }]);
 
     let activeBotMsgId: string | null = null;
+    let pendingReviewId: string | null = null;
+    let urgent = false;
+    const previousPills = pills;
     try {
       const formData = new FormData();
       if (audioBlob) {
@@ -269,26 +280,6 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
       formData.append('hospital_type', 'allopathy');
       formData.append('max_turns', '10');
 
-      // Include prescription OCR context if available
-      if (attachedDocument) {
-        const ext = attachedDocument.ocrResult?.extracted_data || attachedDocument.ocrResult;
-        const hint =
-          ext?.chief_complaint ||
-          ext?.diagnoses?.[0]?.condition ||
-          attachedDocument.name ||
-          'Attached clinical prescription';
-        formData.append('chief_complaint_hint', hint);
-      }
-
-      // Convert prior messages + current user message into conversation history
-      const historyPayload = [
-        ...messages.map((m) => ({
-          role: m.role,
-          content: m.textEnglish || m.text,
-        })),
-      ];
-      formData.append('conversation_history', JSON.stringify(historyPayload));
-
       // One submission only: service failures must not replay the turn on an alias.
       let receivedDone = false;
 
@@ -298,6 +289,10 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
           body: formData,
         });
 
+        if (response.status === 401) {
+          onAuthExpired?.();
+          return;
+        }
         if (!response.ok) {
           const failure = await response.json().catch(() => null);
           const error = failure?.error;
@@ -411,11 +406,10 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
 
           case 'touch_options': {
             // Update quick suggestion pills
-            if (evt.touch_options && Array.isArray(evt.touch_options) && evt.touch_options.length > 0) {
+            if (Array.isArray(evt.touch_options)) {
               const newPills: TouchOptionItem[] = evt.touch_options.slice(0, 4).map((opt: any) => ({
                 id: opt.id,
                 title: opt.label || opt.value,
-                subtitle: opt.slot_tag || t('chatbot_symptom_tag'),
                 value: opt.value || opt.label,
               }));
               setPills(newPills);
@@ -424,19 +418,21 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
           }
 
           case 'red_flag': {
-            // Emergency clinical triage alert
-            setRedFlagWarning(evt.message || 'Critical emergency symptom detected.');
-            if (evt.audio_base64) {
-              enqueueAudioChunk(evt.audio_base64);
-            }
+            urgent = true;
+            setIsCompleted(true);
+            setRedFlagWarning(evt.message || t('chatbot_critical_alert'));
+            break;
+          }
+
+          case 'saving_summary': {
+            pendingReviewId = evt.review_id;
+            setReviewId(pendingReviewId);
+            setIsCompleted(true);
+            setIsSavingSummary(true);
             break;
           }
 
           case 'summary': {
-            // Clinical intake summary
-            if (evt.clinical_summary) {
-              setClinicalSummary(evt.clinical_summary);
-            }
             if (evt.closing_message) {
               if (!activeBotMsgId) {
                 activeBotMsgId = `msg_bot_${Date.now()}`;
@@ -466,6 +462,10 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
             receivedDone = true;
             if (evt.is_completed) {
               setIsCompleted(true);
+              if (evt.review_id) {
+                setReviewSaved(true);
+                if (!urgent) navigate(`/consultation/review/${evt.review_id}`, { replace: true });
+              }
             }
             if (activeBotMsgId) {
               setMessages((prev) =>
@@ -481,15 +481,19 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
       }
 
     } catch (err: any) {
-      console.error('Turn submission error:', err);
-      setTurnError(err instanceof Error ? err.message : 'This turn could not be completed. Please try again.');
-      setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== activeBotMsgId));
-      setPills([]);
-      setIsCompleted(false);
-      setClinicalSummary(null);
-      stopAudio();
-      if (textInput) setInputMessage(textInput);
+      if (pendingReviewId) {
+        setSaveFailed(true);
+      } else {
+        setTurnError(err instanceof Error ? err.message : 'This turn could not be completed. Please try again.');
+        if (!urgent) {
+          setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== activeBotMsgId));
+          setPills(previousPills);
+          stopAudio();
+          if (textInput) setInputMessage(textInput);
+        }
+      }
     } finally {
+      setIsSavingSummary(false);
       setIsProcessingTurn(false);
     }
   };
@@ -513,14 +517,35 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
   const handleTextSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = inputMessage.trim();
-    if (!trimmed || isProcessingTurn) return;
+    if (!trimmed || isProcessingTurn || conversationBlocked) return;
     setInputMessage('');
     submitTurn(undefined, trimmed, undefined);
   };
 
   const handlePillClick = (pill: TouchOptionItem) => {
-    if (isProcessingTurn || isCompleted) return;
+    if (isProcessingTurn || isCompleted || conversationBlocked) return;
     submitTurn(undefined, pill.title, pill.id);
+  };
+
+  const retrySave = async () => {
+    if (!reviewId || isSavingSummary) return;
+    setSaveFailed(false);
+    setIsSavingSummary(true);
+    try {
+      const response = await fetch(`/api/v1/patient/history/visits/${reviewId}/save`, { method: 'POST' });
+      if (response.status === 401) {
+        onAuthExpired?.();
+      } else if (!response.ok) {
+        setSaveFailed(true);
+      } else {
+        setReviewSaved(true);
+        if (!redFlagWarning) navigate(`/consultation/review/${reviewId}`, { replace: true });
+      }
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setIsSavingSummary(false);
+    }
   };
 
   const handleBack = () => {
@@ -591,7 +616,7 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
       </header>
 
       {/* 2. CHAT STREAM DIALOGUE AREA */}
-      <main className="figma-chatbot-dialogue-area">
+      <main className="figma-chatbot-dialogue-area" aria-busy={isProcessingTurn || isHydratingConversation}>
         {attachedDocument && (
           <div className="figma-chatbot-attached-badge">
             <FileText size={16} />
@@ -599,14 +624,28 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
           </div>
         )}
 
-        {messages.map((msg) => (
+        {isHydratingConversation ? (
+          <div className="figma-chatbot-bubble-bot figma-chatbot-typing">
+            <LoadingIndicator label={t('chatbot_processing')} size="small" />
+          </div>
+        ) : restoreFailed ? (
+          <div role="alert" className="figma-chatbot-redflag">
+            <AlertTriangle size={24} />
+            <div>
+              <p>Your interview could not be restored.</p>
+              <button type="button" className="figma-chatbot-btn-finish" onClick={retryRestore}>
+                {t('visit_retry')}
+              </button>
+            </div>
+          </div>
+        ) : messages.map((msg) => (
           <div
             key={msg.id}
             className={msg.role === 'assistant' ? 'figma-chatbot-bubble-bot' : 'figma-chatbot-bubble-patient'}
           >
-            {msg.title && <h2 className="figma-chatbot-bot-title">{msg.title}</h2>}
+            {msg.id === 'msg_welcome' && <h2 className="figma-chatbot-bot-title">{t('chatbot_hello')}</h2>}
             <p className="figma-chatbot-bot-text">
-              {msg.text}
+              {msg.id === 'msg_welcome' ? t('chatbot_start_prompt') : msg.text}
               {msg.isStreaming && <span className="figma-chatbot-stream-cursor" />}
             </p>
             {msg.role === 'assistant' && isSpeaking && (
@@ -615,17 +654,16 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
                 onClick={stopAudio}
                 title="Click to mute"
               >
-                <Volume2 size={15} className="animate-pulse" />
+                <span className="figma-chatbot-audio-wave" aria-hidden="true"><i /><i /><i /></span>
                 <span>{t('chatbot_ai_speaking')}</span>
               </div>
             )}
           </div>
         ))}
 
-        {isProcessingTurn && (
-          <div className="figma-chatbot-bubble-bot" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Loader2 className="animate-spin" size={20} color="#34C759" />
-            <span style={{ fontSize: '16px', color: '#64748b' }}>{t('chatbot_processing')}</span>
+        {isProcessingTurn && !isSavingSummary && !redFlagWarning && !isSpeaking && !messages.some((message) => message.role === 'assistant' && message.isStreaming) && (
+          <div className="figma-chatbot-bubble-bot figma-chatbot-typing" aria-label={t('chatbot_processing')}>
+            <LoadingIndicator label={t('chatbot_processing')} />
           </div>
         )}
 
@@ -642,7 +680,7 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
         )}
 
         {redFlagWarning && (
-          <div className="figma-chatbot-redflag-alert">
+          <div className="figma-chatbot-redflag-alert" role="alert">
             <AlertTriangle size={26} color="#dc2626" />
             <div>
               <div className="figma-chatbot-redflag-title">{t('chatbot_critical_alert')}</div>
@@ -651,25 +689,22 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
           </div>
         )}
 
-        {/* Consultation Complete Summary Card */}
-        {isCompleted && clinicalSummary && (
+        {isSavingSummary && (
           <div className="figma-chatbot-summary-card">
-            <div className="figma-chatbot-summary-header">
-              <CheckCircle2 size={24} color="#16a34a" />
-              <h3 className="figma-chatbot-summary-title">{t('chatbot_intake_completed')}</h3>
-            </div>
-            <div className="figma-chatbot-summary-body">{renderFormattedSummary(clinicalSummary)}</div>
-            <div className="figma-chatbot-summary-actions">
-              <button
-                className="figma-chatbot-btn-finish"
-                onClick={() => {
-                  if (onFinish) onFinish(clinicalSummary);
-                  navigate('/profile');
-                }}
-              >
-                {t('chatbot_proceed_doctor')}
-              </button>
-            </div>
+            <LoadingIndicator label={t('visit_saving')} size="small" />
+          </div>
+        )}
+        {saveFailed && (
+          <div className="figma-chatbot-summary-card">
+            <p role="alert">{t('visit_save_failed')}</p>
+            <button type="button" className="figma-chatbot-btn-finish" onClick={retrySave}>{t('visit_retry_save')}</button>
+          </div>
+        )}
+        {isCompleted && redFlagWarning && (
+          <div className="figma-chatbot-summary-actions">
+            {reviewSaved && reviewId && <button type="button" className="figma-chatbot-btn-finish"
+              onClick={() => navigate(`/consultation/review/${reviewId}`)}>{t('visit_title')}</button>}
+            <button type="button" className="figma-chatbot-btn-finish" onClick={handleBack}>{t('back_to_profile')}</button>
           </div>
         )}
 
@@ -677,26 +712,18 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
       </main>
 
       {/* 3. QUICK-SELECT SUGGESTION PILLS */}
-      {!isCompleted && (
+      {!isCompleted && !isProcessingTurn && !conversationBlocked && pills.length > 0 && (
         <section className="figma-chatbot-pills-row" aria-label="Quick symptom options">
-          {isProcessingTurn ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', color: '#64748b', fontSize: '14px', background: 'rgba(255,255,255,0.7)', borderRadius: '20px' }}>
-              <Loader2 className="animate-spin" size={16} color="#34C759" />
-              <span>{t('chatbot_processing')}</span>
-            </div>
-          ) : (
-            pills.map((pill) => (
-              <button
-                key={pill.id}
-                className="figma-chatbot-pill-btn"
-                onClick={() => handlePillClick(pill)}
-                disabled={isProcessingTurn}
-              >
-                <span className="figma-chatbot-pill-title">{pill.title}</span>
-                {pill.subtitle && <span className="figma-chatbot-pill-subtitle">{pill.subtitle}</span>}
-              </button>
-            ))
-          )}
+          {pills.map((pill) => (
+            <button
+              key={pill.id}
+              className="figma-chatbot-pill-btn"
+              onClick={() => handlePillClick(pill)}
+            >
+              <span className="figma-chatbot-pill-title">{pill.title}</span>
+              {pill.subtitle && <span className="figma-chatbot-pill-subtitle">{pill.subtitle}</span>}
+            </button>
+          ))}
         </section>
       )}
 
@@ -709,12 +736,12 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
             placeholder={t('chatbot_message_placeholder')}
             value={inputMessage}
             onChange={(e) => setInputMessage(e.target.value)}
-            disabled={isProcessingTurn || isRecording}
+            disabled={isProcessingTurn || isRecording || conversationBlocked}
           />
           <button
             type="submit"
             className="figma-chatbot-send-btn"
-            disabled={!inputMessage.trim() || isProcessingTurn}
+            disabled={!inputMessage.trim() || isProcessingTurn || conversationBlocked}
             aria-label="Send message"
           >
             <ArrowUp size={22} strokeWidth={3} />
@@ -728,16 +755,18 @@ export const ScreenD_Chatbot: React.FC<ScreenD_ChatbotProps> = ({
           <div className={`figma-chatbot-mic-label ${isRecording ? 'recording' : ''}`}>
             {isRecording
               ? t('chatbot_listening')
-              : (isVoiceProcessing || isProcessingTurn)
-                ? t('chatbot_transcribing')
-                : t('chatbot_tap_to_speak')}
+              : isVoiceProcessing
+                ? <LoadingIndicator label={t('chatbot_transcribing')} size="small" />
+                : isProcessingTurn || isHydratingConversation
+                  ? <LoadingIndicator label={t('chatbot_processing')} size="small" />
+                  : t('chatbot_tap_to_speak')}
           </div>
 
           <button
             type="button"
             className={`figma-chatbot-mic-btn ${isRecording ? 'recording' : ''}`}
             onClick={handleMicClick}
-            disabled={isProcessingTurn}
+            disabled={isProcessingTurn || conversationBlocked}
             aria-label={t('chatbot_tap_to_speak')}
           >
             <Mic className="figma-chatbot-mic-icon" />

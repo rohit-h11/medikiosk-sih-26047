@@ -21,7 +21,9 @@ async def lifespan(app: FastAPI):
     try:
         await verify_external_dependencies()
         await load_startup_embeddings()
-        log_event("pipeline.configured", dialogue_provider="gemini", model=settings.GEMINI_DIALOGUE_MODEL,
+        log_event("pipeline.configured", llm_provider="FreeLLMAPI",
+                  interview_route=settings.FREELLMAPI_INTERVIEW_MODEL,
+                  ocr_route=settings.FREELLMAPI_OCR_MODEL,
                   content_logging=settings.DIALOGUE_LOG_CONTENT, rag_timeout_seconds=settings.RAG_TIMEOUT_SECONDS,
                   llm_timeout_seconds=settings.DIALOGUE_TIMEOUT_SECONDS)
         app.state.startup_ready = True

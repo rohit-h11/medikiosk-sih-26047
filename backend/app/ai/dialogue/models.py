@@ -79,6 +79,7 @@ class DialogueTurnResult(BaseModel):
         default_factory=list,
         description="Quick-tap touch options for kiosk interface"
     )
+    question_tag: Optional[str] = None
     # Generic state supporting Allopathy and Ayurveda
     state: Dict[str, Any] = Field(
         default_factory=dict,

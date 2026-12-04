@@ -1,0 +1,65 @@
+.visit-review.figma-screen-records {
+  min-height: 100dvh;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  justify-content: flex-start;
+}
+
+.visit-review-main {
+  width: min(760px, 100%);
+  margin: clamp(20px, 4vh, 44px) auto;
+  display: grid;
+  gap: 14px;
+  color: #0f172a;
+}
+
+.visit-review-heading { margin: 0 0 4px; }
+.visit-review-heading h1 { margin: 0 0 6px; font-size: clamp(26px, 4vw, 34px); font-weight: 800; }
+.visit-review-heading time, .visit-review-saved { color: #475569; font-size: 14px; }
+
+.visit-review-card {
+  min-width: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: white;
+  padding: clamp(14px, 2.5vw, 22px);
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.visit-review-card h2,
+.visit-review-main .figma-chatbot-redflag-alert h2,
+.visit-review-card summary {
+  margin: 0 0 3px;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.visit-review-main p, .visit-review-card h3 { margin: 0; line-height: 1.55; }
+.visit-review-card h3 { color: #475569; font-size: 14px; font-weight: 700; }
+.visit-review-reason { font-weight: 600; }
+.visit-review-record { display: grid; gap: 6px; }
+.visit-review-record + .visit-review-record { padding-top: 10px; border-top: 1px solid #e2e8f0; }
+.visit-review-reply { border-left: 3px solid #5db075; background: #f0fdf4; padding: 8px 12px; }
+.visit-review-card ul { margin: 0; padding-left: 22px; }
+.visit-review-card summary { cursor: pointer; }
+.visit-review-card dl { margin: 12px 0; }
+.visit-review-card dl div { display: grid; grid-template-columns: minmax(120px, 1fr) 2fr; gap: 8px; padding: 4px 0; }
+.visit-review-card dt { font-weight: 700; }
+.visit-review-card dd { margin: 0; }
+.visit-review-symptoms > div + div { border-top: 1px solid #e2e8f0; }
+.visit-review-unestablished { color: #475569; }
+.visit-review-source, .visit-review-saved { display: flex; align-items: center; gap: 7px; }
+.visit-review-source { width: fit-content; margin-top: 6px; }
+.visit-review-saved svg { color: #16a34a; }
+.visit-review-footer, .visit-review-footer > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.visit-review-footer { justify-content: space-between; }
+.visit-review-footer > div { margin-left: auto; justify-content: flex-end; }
+.visit-review-legacy { white-space: pre-wrap; }

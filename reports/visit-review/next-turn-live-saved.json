@@ -1,0 +1,171 @@
+{
+  "date": "2026-12-04",
+  "reason": {
+    "text": "My stomach pain has come back, and I want to know if it is the same problem.",
+    "turn": 1
+  },
+  "urgent": null,
+  "missing": [],
+  "version": 1,
+  "concerns": [
+    {
+      "text": "My stomach pain has come back, and I want to know if it is the same problem.",
+      "turn": 1
+    },
+    {
+      "text": "I don't know either result.",
+      "turn": 11
+    }
+  ],
+  "language": "en",
+  "symptoms": [
+    {
+      "key": "site",
+      "turn": 5,
+      "label": "Where you felt it",
+      "value": "lower abdomen"
+    },
+    {
+      "key": "onset",
+      "turn": 3,
+      "label": "When it began",
+      "value": "yesterday"
+    },
+    {
+      "key": "character",
+      "turn": 3,
+      "label": "How it felt",
+      "value": "dull ache"
+    },
+    {
+      "key": "radiation",
+      "turn": 7,
+      "label": "Whether it spread",
+      "value": "Patient unsure"
+    },
+    {
+      "key": "associations",
+      "turn": 3,
+      "label": "Other symptoms",
+      "value": "nausea"
+    },
+    {
+      "key": "time_course",
+      "turn": 3,
+      "label": "How it changed over time",
+      "value": "constant"
+    },
+    {
+      "key": "exacerbating_relieving",
+      "turn": 5,
+      "label": "What made it better or worse",
+      "value": "A heating pad helped a little"
+    },
+    {
+      "key": "severity",
+      "turn": 9,
+      "label": "How strong it felt",
+      "value": "6 out of 10"
+    }
+  ],
+  "completion": "routine",
+  "statements": [
+    {
+      "show": true,
+      "text": "My stomach pain has come back, and I want to know if it is the same problem.",
+      "turn": 1,
+      "question": null
+    },
+    {
+      "show": false,
+      "text": "Yes, it burned higher up after meals then. This time it started yesterday. It is lower down, feels like a dull ache, and has been constant. I feel nauseated, but I haven't vomited.",
+      "turn": 3,
+      "question": "Whether this is the same problem as before will depend on comparing your current symptoms with your previous medical history, which we are now discussing. To help understand if this is similar to what you experienced in September, was your previous pain also a burning sensation in your upper abdomen after meals?"
+    },
+    {
+      "show": true,
+      "text": "In my lower abdomen. A heating pad helped a little. The September famotidine helped then. I finished the 14-day course and haven't taken it since.",
+      "turn": 5,
+      "question": "Whether this is the same problem depends on comparing your current symptoms with your previous history. Your past episode involved upper abdominal burning after meals, whereas your current pain is lower down, constant, and feels like a dull ache. Where exactly is the pain located now?"
+    },
+    {
+      "show": true,
+      "text": "I'm not sure whether it spreads.",
+      "turn": 7,
+      "question": "Thanks, that helps. Does the pain travel anywhere else, or stay in one place?"
+    },
+    {
+      "show": true,
+      "text": "Six out of ten.",
+      "turn": 9,
+      "question": "On a scale of 0 to 10, how would you rate your abdominal pain right now?"
+    },
+    {
+      "show": true,
+      "text": "I had the ultrasound done in October and had blood drawn that same day. I don't know either result.",
+      "turn": 11,
+      "question": "What else about this concern would you like to tell us?"
+    }
+  ],
+  "unresolved": [
+    "Blood work results beyond ALT level"
+  ],
+  "past_records": [
+    {
+      "date": "2026-09-08",
+      "replies": [
+        {
+          "turn": 3,
+          "answer": "Yes, it burned higher up after meals then. This time it started yesterday. It is lower down, feels like a dull ache, and has been constant. I feel nauseated, but I haven't vomited.",
+          "status": "confirmed",
+          "question": "Whether this is the same problem as before will depend on comparing your current symptoms with your previous medical history, which we are now discussing. To help understand if this is similar to what you experienced in September, was your previous pain also a burning sensation in your upper abdomen after meals?",
+          "record_ref": "ec61e5b9-3301-4155-b636-5df9b3514e6a#2"
+        }
+      ],
+      "findings": [
+        {
+          "date": "2026-09-08",
+          "page": 2,
+          "text": "Intermittent upper abdominal burning after meals.",
+          "relevance": "prior_episode",
+          "record_ref": "ec61e5b9-3301-4155-b636-5df9b3514e6a#2",
+          "document_id": "ec61e5b9-3301-4155-b636-5df9b3514e6a",
+          "prior_visit_id": null,
+          "prior_visit_turn": null
+        }
+      ]
+    },
+    {
+      "date": "2026-10-06",
+      "replies": [],
+      "findings": [
+        {
+          "date": "2026-10-06",
+          "page": 1,
+          "text": "Abdominal ultrasound report: gallbladder wall measures 2 mm.",
+          "relevance": "test",
+          "record_ref": "14a9f5b1-d827-4c90-b1c2-b527be167abe#1",
+          "document_id": "14a9f5b1-d827-4c90-b1c2-b527be167abe",
+          "prior_visit_id": null,
+          "prior_visit_turn": null
+        }
+      ]
+    },
+    {
+      "date": "2026-10-06",
+      "replies": [],
+      "findings": [
+        {
+          "date": "2026-10-06",
+          "page": 3,
+          "text": "ALT: 34 U/L.",
+          "relevance": "test",
+          "record_ref": "4fe735eb-83d5-4d17-a55d-8e0117e59b13#3",
+          "document_id": "4fe735eb-83d5-4d17-a55d-8e0117e59b13",
+          "prior_visit_id": null,
+          "prior_visit_turn": null
+        }
+      ]
+    }
+  ]
+}

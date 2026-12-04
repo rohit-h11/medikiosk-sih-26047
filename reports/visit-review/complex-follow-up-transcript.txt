@@ -1,0 +1,12 @@
+MediKiosk: How can I help you today?
+Patient: My stomach pain has come back, and I want to know if it is the same problem.
+MediKiosk: How does this pain compare with the upper abdominal burning you had in September?
+Patient: It started yesterday. It is lower down now, feels like a dull ache, and has been constant. I feel nauseated, but I haven't vomited.
+MediKiosk: What have you tried for this pain so far?
+Patient: A heating pad helped a little. The September famotidine helped then. I finished the 14-day course and haven't taken it since.
+MediKiosk: Were you able to get the abdominal ultrasound ordered at your October visit?
+Patient: Yes. I also had blood drawn the same day, but I don't know either result.
+MediKiosk: How strong is the pain right now, from 0 to 10?
+Patient: Six out of ten.
+MediKiosk: Is there anything else about this visit that you'd like us to record?
+Patient: No, that's all.

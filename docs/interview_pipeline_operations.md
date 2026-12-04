@@ -27,7 +27,8 @@ Gemini `gemini-3.6-flash` handles cloud document extraction. Supabase stores and
 Check the project's active quota in [Google AI Studio](https://aistudio.google.com/rate-limit).
 Use representative synthetic interviews to assess clinical quality and response times.
 
-FastAPI startup checks both Gemini models with synthetic generation requests.
+FastAPI startup checks Gemini dialogue and OCR with synthetic generation requests.
+The dialogue probe retries once on a timeout or HTTP 503 using the same model.
 It checks Sarvam translation, speech synthesis, and speech-to-text. Supabase probes
 cover Auth settings, the patients table, the document bucket, and both retrieval
 RPCs without writing records. The app starts serving after those checks and local

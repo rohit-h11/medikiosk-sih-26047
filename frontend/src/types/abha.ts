@@ -1,5 +1,6 @@
 export interface AbhaProfile {
   abhaNumber: string;
+  patientId?: string;
   abhaAddress?: string;
   name?: string;
   gender?: 'M' | 'F' | 'O' | string;
